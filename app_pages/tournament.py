@@ -7,9 +7,16 @@ from utils.bracket import render_stage, split_stages
 from utils.data_loader import has_data, load_players, load_tournaments
 from utils.meta import champion_table
 from utils.teams import display_name, season_aliases, team_games, team_info
-from utils.teams import with_logos
+from utils.teams import ROLE_KO, show_table, team_label, team_logo
 from utils.tournaments import (INTL_ORDER, cup_group_table, event_schedule, events, official_results,
                                standings_from_series)
+
+
+def player_with_team(player: str, team) -> str:
+    """'Kiin (Gen.G)'처럼 선수 이름 옆에 그 대회 소속 팀을 붙인다."""
+    name = display_name(player)
+    return f"{name} ({team_label(team)})" if isinstance(team, str) else name
+
 
 GOLD, SILVER, BRONZE = "#C89B3C", "#9CA3AF", "#B45309"
 TAB_KO = {"Finals": "결승", "Semifinals": "준결승", "Quarterfinals": "8강"}
@@ -151,14 +158,10 @@ with tab_rank:
                 f"<div style='font-size:0.8rem;opacity:0.7'>{int(r['매치승'])}승 {int(r['매치패'])}패 · 득실 {int(r['세트득실']):+d}</div>"
                 f"</div>", unsafe_allow_html=True)
         table = standing.reset_index().rename(columns={"team": "팀"})
-        table.insert(1, "로고", table["팀"].map(lambda t: info.at[t, "logo"] if t in info.index else None))
         table["세트 승률"] = table["세트승"] / (table["세트승"] + table["세트패"])
         st.markdown("**정규 시즌 순위**")
-        st.dataframe(table[["순위", "로고", "팀", "매치승", "매치패", "세트승", "세트패", "세트득실", "세트 승률"]],
-                     hide_index=True, width="stretch", column_config={
-                         "로고": st.column_config.ImageColumn(width="small"),
-                         "세트득실": st.column_config.NumberColumn(format="%+d"),
-                         "세트 승률": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1)})
+        show_table(table[["순위", "팀", "매치승", "매치패", "세트승", "세트패", "세트득실", "세트 승률"]],
+                   fmt={"세트득실": "{:+d}"}, bars=("세트 승률",))
         st.caption("정규 시즌(모든 라운드) 매치 승수 → 세트 득실 순입니다. Road to MSI·플레이인·플레이오프 결과는 "
                    "🔥 포스트시즌 탭에서 볼 수 있습니다.")
     else:
@@ -185,17 +188,13 @@ with tab_rank:
         match_w = pd.concat([ser.loc[ser["winner"] == 1, "team1"], ser.loc[ser["winner"] == 2, "team2"]]).value_counts()
         match_n = pd.concat([ser["team1"], ser["team2"]]).value_counts()
         full = results.drop_duplicates("team").copy()
-        full["로고"] = full["team"].map(lambda t: info.at[t, "logo"] if t in info.index else None)
         full["매치"] = full["team"].map(lambda t: f"{match_w.get(t, 0)}승 {match_n.get(t, 0) - match_w.get(t, 0)}패")
         full["세트 승률"] = full["team"].map(lambda t: rec.at[t, "세트승"] / rec.at[t, "세트"] if t in rec.index else None)
         full["지역"] = full["team"].map(lambda t: info.at[t, "region"] if t in info.index else "")
         st.markdown("**전체 순위**")
-        st.dataframe(full[["place", "로고", "team", "지역", "매치", "세트 승률", "prize"]]
-                     .rename(columns={"place": "순위", "team": "팀", "prize": "상금($)"}),
-                     hide_index=True, width="stretch", column_config={
-                         "로고": st.column_config.ImageColumn(width="small"),
-                         "세트 승률": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
-                         "상금($)": st.column_config.NumberColumn(format="$%d")})
+        show_table(full[["place", "team", "지역", "매치", "세트 승률", "prize"]]
+                   .rename(columns={"place": "순위", "team": "팀", "prize": "상금"}),
+                   bars=("세트 승률",), fmt={"상금": "${:,.0f}"})
         st.caption("순위·상금은 Leaguepedia 공식 대회 결과 기준입니다 (공동 순위는 '5-8'처럼 표시).")
 
 # ------------------------------------------------------------------ 단계별 대진표 (LCK 포스트시즌 / 국제 대회 스테이지)
@@ -265,9 +264,18 @@ with tab_final:
         st.success(f"🏅 결승 MVP: **{display_name(mvp)}**")
     mvps = sched["mvp"].dropna() if "mvp" in sched else pd.Series(dtype=str)
     if not mvps.empty:
-        top = mvps.map(display_name).value_counts().head(10).rename_axis("선수").reset_index(name="MVP 횟수")
+        # 이 대회에서 뛴 팀 (MVP 이름은 대소문자가 다르게 적히기도 해서 소문자로도 찾는다)
+        tp = load_players()
+        tp = tp[tp["page"].isin(pages)].sort_values("datetime_kst")
+        team_of = tp.groupby("player")["team"].last()
+        team_of_lower = {k.lower(): v for k, v in team_of.items()}
+        top = mvps.value_counts().head(10).rename_axis("mvp").reset_index(name="MVP 횟수")
+        top["_team"] = top["mvp"].map(lambda m: team_of.get(m, team_of_lower.get(str(m).lower())))
+        top["선수"] = top.apply(lambda r: player_with_team(r["mvp"], r["_team"]), axis=1)
+        top["_logo"] = top["_team"].map(team_logo)
+        top.insert(0, "순위", top["MVP 횟수"].rank(method="min", ascending=False).astype(int))
         st.markdown("**이 대회 MVP 횟수 순위** (매치마다 선정된 MVP 기준)")
-        st.dataframe(top, hide_index=True, width="stretch")
+        show_table(top[["순위", "선수", "_logo", "MVP 횟수"]], icons={"선수": "_logo"})
     else:
         st.caption("이 대회의 경기 MVP 기록이 없습니다.")
 
@@ -283,13 +291,17 @@ with tab_stats:
     agg["KDA"] = (agg["킬"] + agg["어시"]) / agg["데스"].clip(lower=1)
     agg.index = agg.index.map(display_name)
     a, b = st.columns(2)
-    a.markdown(f"**KDA 상위 선수** ({min_games}경기 이상)")
-    a.dataframe(agg.sort_values("KDA", ascending=False).head(10)[["팀", "포지션", "경기", "KDA"]]
-                .rename_axis("선수"), width="stretch",
-                column_config={"KDA": st.column_config.NumberColumn(format="%.2f")})
-    b.markdown("**최다 킬 선수**")
-    b.dataframe(agg.sort_values("킬", ascending=False).head(10)[["팀", "포지션", "경기", "킬"]].rename_axis("선수"),
-                width="stretch")
+    agg["선수"] = [player_with_team(n, t) for n, t in zip(agg.index, agg["팀"])]
+    agg["_logo"] = agg["팀"].map(team_logo)
+    agg["포지션"] = agg["포지션"].map(lambda r: ROLE_KO.get(r, r))
+    with a:
+        st.markdown(f"**KDA 상위 선수** ({min_games}경기 이상)")
+        show_table(agg.sort_values("KDA", ascending=False).head(10)[["선수", "_logo", "포지션", "경기", "KDA"]],
+                   icons={"선수": "_logo"}, fmt={"KDA": "{:.2f}"})
+    with b:
+        st.markdown("**최다 킬 선수**")
+        show_table(agg.sort_values("킬", ascending=False).head(10)[["선수", "_logo", "포지션", "경기", "킬"]],
+                   icons={"선수": "_logo"})
 
     ct = champion_table(eg)
     if not ct.empty:
@@ -312,8 +324,9 @@ with tab_matches:
         날짜=lambda d: d["datetime_kst"].dt.strftime("%m.%d %H:%M"),
         단계=lambda d: d["tab"].map(tab_ko),
         스코어=lambda d: d["team1_score"].astype(int).astype(str) + " : " + d["team2_score"].astype(int).astype(str),
-        승리=lambda d: d.apply(lambda r: r["team1"] if r["winner"] == 1 else r["team2"], axis=1),
         MVP=lambda d: d["mvp"].map(lambda m: display_name(m) if isinstance(m, str) else "") if "mvp" in d else "")
-    rv, logo_cfg = with_logos(rows[["날짜", "단계", "team1", "스코어", "team2", "승리", "MVP"]]
-                              .rename(columns={"team1": "팀 1", "team2": "팀 2"}))
-    st.dataframe(rv, hide_index=True, width="stretch", height=420, column_config=logo_cfg)
+    # 승리 팀은 스코어로 알 수 있으므로 따로 열을 두지 않고 이름을 굵게 표시한다
+    show_table(rows.rename(columns={"team1": "팀 1", "team2": "팀 2"})[["날짜", "단계", "팀 1", "스코어", "팀 2", "MVP"]],
+               strong=lambda r, c: rows.at[r.name, "winner"] == {"팀 1": 1, "팀 2": 2}.get(c),
+               max_height=440)
+    st.caption("굵게 표시된 팀이 승리 팀입니다.")

@@ -250,6 +250,37 @@ def position_table() -> pd.DataFrame:
     return t
 
 
+def period_values(player: str, period, role: str) -> dict:
+    """선수 비교용: 한 시즌(연도) 또는 LCK 커리어 전체의 지표 값 (15분 지표는 시즌 표에서 경기 수 가중 평균)."""
+    p = player_games(include_foreign=False)
+    lck = p[(p["player"] == player) & (p["scope"] == "LCK")]
+    if not isinstance(period, str):
+        lck = lck[lck["year"] == period]
+    values = summarize(lck)
+    t = position_table()
+    own = t[(t["player"] == player) & (t["role"] == role)]
+    if not isinstance(period, str):
+        own = own[own["year"] == period]
+    for key in OE_METRICS:
+        col = own[[key, "games"]].dropna()
+        values[key] = np.average(col[key], weights=col["games"]) if not col.empty else np.nan
+    return values
+
+
+def role_percentiles(values: dict, role: str) -> dict:
+    """포지션 지표를 같은 포지션 LCK 선수-시즌 전체 분포에서의 백분위로 (낮을수록 좋은 지표는 뒤집어서)."""
+    t = position_table()
+    pool = t[t["role"] == role]
+    out = {}
+    for key, _, _, higher, _, _ in metric_defs(role):
+        v, col = values.get(key), pool[key].dropna() if key in pool else pd.Series(dtype=float)
+        if v is None or pd.isna(v) or col.empty:
+            out[key] = np.nan
+        else:
+            out[key] = ((col < v).mean() if higher else (col > v).mean()) * 100
+    return out
+
+
 def position_percentiles(player: str, year: int, role: str) -> pd.DataFrame:
     """그 시즌 같은 포지션 LCK 선수들 사이에서의 백분위 (높을수록 좋게 맞춤)."""
     t = position_table()

@@ -294,38 +294,125 @@ def history_for(team: str) -> dict | None:
 
 def history_html(h: dict) -> str:
     """변천사 HTML: 이름 상자를 화살표로 잇고, 갈래가 여러 개면 두 줄이 하나로 모이게 그린다."""
-    gold, line = "#C89B3C", "rgba(128,128,128,0.35)"
+    gold, line, stroke = "#C89B3C", "rgba(128,128,128,0.35)", "#9CA3AF"
+    chip_h, gap = 54, 10          # 상자 높이·줄 간격을 고정해야 합류 곡선의 좌표가 정확히 맞는다
 
     def chip(name, start, end, current=False):
         period = f"{start}&#126;{end}" if end else f"{start}&#126;"   # '~'는 마크다운 취소선이 되므로 엔티티로
-        return (f"<div style='display:inline-flex;flex-direction:column;align-items:center;padding:7px 12px;"
-                f"border-radius:10px;border:1px solid {gold if current else line};white-space:nowrap;"
+        return (f"<div style='box-sizing:border-box;height:{chip_h}px;display:flex;flex-direction:column;"
+                f"justify-content:center;align-items:center;padding:0 14px;border-radius:10px;flex-shrink:0;"
+                f"border:1px solid {gold if current else line};white-space:nowrap;"
                 f"background:{'rgba(200,155,60,0.12)' if current else 'transparent'}'>"
-                f"<span style='font-weight:700'>{name}</span>"
-                f"<span style='font-size:0.75rem;opacity:0.7'>{period}</span></div>")
+                f"<span style='font-weight:700;line-height:1.3'>{name}</span>"
+                f"<span style='font-size:0.75rem;opacity:0.7;line-height:1.3'>{period}</span></div>")
 
-    arrow = "<span style='font-size:1.2rem;opacity:0.5;margin:0 4px'>→</span>"
+    head = f"<path d='M0,0 L7,4 L0,8 Z' fill='{stroke}'/>"
+    arrow = (f"<svg width='30' height='8' viewBox='0 0 30 8' style='flex-shrink:0'>"
+             f"<line x1='2' y1='4' x2='24' y2='4' stroke='{stroke}' stroke-width='1.5'/>"
+             f"<g transform='translate(23,0)'>{head}</g></svg>")
 
     def chain(items, last_current=False):
         return arrow.join(chip(*it, current=last_current and i == len(items) - 1) for i, it in enumerate(items))
 
-    main = chain(h["main"], last_current=True)
+    row_style = f"display:flex;align-items:center;gap:6px;height:{chip_h}px"
+    main = f"<div style='{row_style}'>{chain(h['main'], last_current=True)}</div>"
     if not h.get("branches"):
-        return f"<div style='display:flex;flex-wrap:wrap;align-items:center;gap:4px'>{main}</div>"
-    rows = "".join(f"<div style='display:flex;align-items:center;gap:4px;margin:4px 0'>{chain(b)}</div>"
-                   for b in h["branches"])
+        return (f"<div style='overflow-x:auto;padding-bottom:6px'>"
+                f"<div style='display:flex;flex-wrap:wrap;row-gap:8px'>{main}</div></div>")
+
+    # 갈래(합쳐지기 전 팀)는 오른쪽 끝을 맞춰 쌓고, 각 줄 끝에서 부드러운 곡선이 합류 지점으로 모인다
     n = len(h["branches"])
-    # 갈래 수만큼 선이 왼쪽에서 출발해 오른쪽 가운데로 모이는 연결선
-    lines = "".join(f"<line x1='0' y1='{(i + 0.5) * 100 / n}' x2='100' y2='50' stroke='{line}' stroke-width='3'/>"
-                    for i in range(n))
-    connector = (f"<svg viewBox='0 0 100 100' preserveAspectRatio='none' style='width:44px;height:{60 * n}px'>"
-                 f"{lines}</svg>")
-    return (f"<div style='display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:4px'>"
-            f"<div>{rows}</div>{connector}{arrow}"
-            f"<div style='display:flex;align-items:center;gap:4px'>{main}</div></div>")
+    total_h = n * chip_h + (n - 1) * gap
+    mid, w = total_h / 2, 64
+    rows = "".join(f"<div style='{row_style};justify-content:flex-end'>{chain(b)}</div>" for b in h["branches"])
+    curves = "".join(
+        f"<path d='M0,{y} C{w * 0.55},{y} {w * 0.45},{mid} {w - 8},{mid}' fill='none' "
+        f"stroke='{stroke}' stroke-width='1.5'/>"
+        for y in ((i * (chip_h + gap) + chip_h / 2) for i in range(n)))
+    connector = (f"<svg width='{w}' height='{total_h}' viewBox='0 0 {w} {total_h}' style='flex-shrink:0'>"
+                 f"{curves}<g transform='translate({w - 9},{mid - 4})'>{head}</g></svg>")
+    return (f"<div style='overflow-x:auto;padding-bottom:6px'>"
+            f"<div style='display:inline-flex;align-items:center;gap:6px'>"
+            f"<div style='display:flex;flex-direction:column;align-items:flex-end;gap:{gap}px'>{rows}</div>"
+            f"{connector}{main}</div></div>")
 
 
 TEAM_COLUMNS = ("팀", "상대", "우승", "준우승", "팀 1", "팀 2", "승리")
+_GOLD_BG = "rgba(200,155,60,0.16)"
+
+
+def _esc(v) -> str:
+    import html
+    return html.escape(str(v)).replace("~", "&#126;")      # '~'는 마크다운 취소선이 되므로 엔티티로
+
+
+def _img(src, size=20, round_=False) -> str:
+    if not isinstance(src, str) or not src:
+        return f"<span style='display:inline-block;width:{size}px;margin-right:6px'></span>"
+    return (f"<img src='{src}' style='width:{size}px;height:{size}px;object-fit:contain;vertical-align:middle;"
+            f"margin-right:6px;{'border-radius:4px;' if round_ else ''}'>")
+
+
+def table_html(df: pd.DataFrame, team_cols=TEAM_COLUMNS, fmt: dict | None = None, bars=(),
+               icons: dict | None = None, highlight=None, max_height: int | None = None, strong=None) -> str:
+    """보기 전용 표를 HTML로 그린다: 팀 이름 열은 이름 왼쪽에 작은 로고를 붙인다.
+
+    fmt: {열: 형식 문자열 또는 함수}, bars: 막대(0~1 비율)로 그릴 열,
+    icons: {글자 열: 아이콘 주소 열} (예: 챔피언 이름 옆 아이콘), highlight: 행 → 강조 여부,
+    max_height: 지정하면 그 높이에서 스크롤, strong: (행, 열) → 굵게 표시할지 (예: 승리 팀).
+    """
+    fmt, icons = fmt or {}, icons or {}
+    hidden = set(icons.values())
+    cols = [c for c in df.columns if c not in hidden]
+    numeric = {c for c in cols if pd.api.types.is_numeric_dtype(df[c]) and c not in bars}
+    line = "rgba(128,128,128,0.18)"
+    pad = "padding:7px 9px;white-space:nowrap;border-left:none;border-right:none;border-top:none"
+
+    def cell(col, v, row) -> str:
+        if col in team_cols and isinstance(v, str):
+            weight = "font-weight:700;" if strong is not None and strong(row, col) else ""
+            return _img(team_logo(v)) + f"<span style='vertical-align:middle;{weight}'>{_esc(team_label(v))}</span>"
+        if col in icons:
+            if v == "" or v is None:
+                return ""
+            return _img(row[icons[col]], 22, True) + f"<span style='vertical-align:middle'>{_esc(v)}</span>"
+        if v is None or (not isinstance(v, str) and pd.isna(v)):
+            return "<span style='opacity:0.4'>-</span>"
+        if col in bars:
+            p = max(0.0, min(1.0, float(v)))
+            return (f"<div style='display:flex;align-items:center;gap:8px;min-width:110px'>"
+                    f"<div style='flex:1;height:6px;border-radius:3px;background:rgba(128,128,128,0.18)'>"
+                    f"<div style='width:{p * 100:.0f}%;height:6px;border-radius:3px;background:#C89B3C'></div></div>"
+                    f"<span style='min-width:34px;text-align:right'>{v:.0%}</span></div>")
+        f = fmt.get(col)
+        if callable(f):
+            return _esc(f(v))
+        if isinstance(f, str):
+            return _esc(f.format(v))
+        if isinstance(v, float):
+            return _esc(f"{v:.0f}" if v.is_integer() else f"{v:.2f}")
+        return _esc(v)
+
+    def align(c) -> str:
+        return "text-align:right" if c in numeric else "text-align:left"
+
+    head = "".join(f"<th style='{pad};{align(c)};font-weight:600;font-size:0.8rem;opacity:0.7;"
+                   f"border-bottom:1px solid {line}'>{_esc(c)}</th>" for c in cols)
+    body = ""
+    for _, row in df.iterrows():
+        bg = f"background:{_GOLD_BG};" if highlight is not None and highlight(row) else ""
+        body += ("<tr style='" + bg + "'>" + "".join(
+            f"<td style='{pad};{align(c)};border-bottom:1px solid {line}'>{cell(c, row[c], row)}</td>"
+            for c in cols) + "</tr>")
+    scroll = f"max-height:{max_height}px;overflow-y:auto;" if max_height else ""
+    return (f"<div style='{scroll}overflow-x:auto;border:1px solid {line};border-radius:10px;margin-bottom:12px'>"
+            f"<table style='width:100%;border-collapse:collapse;font-size:0.875rem;margin:0'>"
+            f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+def show_table(df: pd.DataFrame, **kwargs) -> None:
+    """table_html을 화면에 그린다."""
+    st.markdown(table_html(df, **kwargs), unsafe_allow_html=True)
 
 
 def with_logos(df: pd.DataFrame, columns=TEAM_COLUMNS) -> tuple[pd.DataFrame, dict]:

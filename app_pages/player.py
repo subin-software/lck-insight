@@ -8,11 +8,11 @@ import streamlit as st
 from utils import champions as champ
 from utils.data_loader import has_data, load_player_info
 from utils.tournaments import HONORS, finals_mvps, team_year_summary
-from utils.players import (ARCHETYPES, MIN_GAMES, RADAR_FEATURES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE,
-                           percentiles, player_games, position_percentiles, position_table, season_table,
-                           similar_players, style_clusters, summarize)
+from utils.players import (ARCHETYPES, MIN_GAMES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE, metric_defs,
+                           period_values, player_games, position_percentiles, position_table, role_percentiles,
+                           season_table, similar_players, style_clusters, summarize)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, player_photo, team_label, team_logo
-from utils.teams import with_logos
+from utils.teams import show_table
 
 SCOPE_KO = {"LCK": "LCK", "INTL": "국제전", "FOREIGN": "해외 리그"}
 SCOPE_COLOR = {"LCK": "#C89B3C", "국제전": "#3B82F6", "해외 리그": "#10B981"}
@@ -237,12 +237,34 @@ with tab_position:
                     f"<div style='font-size:0.72rem;opacity:0.75'>{top} · 평균 {r['형식'].format(r['포지션 평균'])}"
                     f"</div></div>")
 
-        for title, part in [("공통 지표", shown[shown["공통"]]), (f"{ROLE_KO.get(pos_role)} 핵심 지표", shown[~shown["공통"]])]:
-            if part.empty:
-                continue
-            st.markdown(f"**{title}**")
-            st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px'>"
-                        + "".join(card(r) for _, r in part.iterrows()) + "</div>", unsafe_allow_html=True)
+        cards_col, radar_col = st.columns([3, 2])
+        with cards_col:
+            for title, part in [("공통 지표", shown[shown["공통"]]),
+                                (f"{ROLE_KO.get(pos_role)} 핵심 지표", shown[~shown["공통"]])]:
+                if part.empty:
+                    continue
+                st.markdown(f"**{title}**")
+                st.markdown("<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));"
+                            "gap:8px'>" + "".join(card(r) for _, r in part.iterrows()) + "</div>",
+                            unsafe_allow_html=True)
+        with radar_col:
+            radar = shown.dropna(subset=["백분위"])
+            if len(radar) >= 3:
+                labels = radar["지표"].tolist()
+                fig = go.Figure()
+                fig.add_trace(go.Scatterpolar(r=[50] * (len(labels) + 1), theta=labels + labels[:1],
+                                              name="포지션 중간값", line=dict(color="#9CA3AF", dash="dot"),
+                                              hoverinfo="skip"))
+                fig.add_trace(go.Scatterpolar(
+                    r=radar["백분위"].tolist() + radar["백분위"].tolist()[:1], theta=labels + labels[:1],
+                    fill="toself", name=f"{display_name(player)} ({pos_year})", line_color="#C89B3C",
+                    opacity=0.75, hovertemplate="%{theta}: 백분위 %{r:.0f}<extra></extra>"))
+                fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100], tickvals=[25, 50, 75],
+                                                             tickfont_size=9)),
+                                  height=400, margin=dict(t=40, b=20, l=95, r=95),
+                                  title=dict(text="지표별 백분위", font_size=14),
+                                  legend=dict(orientation="h", y=-0.08, x=0.5, xanchor="center"))
+                st.plotly_chart(fig, width="stretch", key=f"pos_radar_{player}_{pos_year}")
         st.caption(f"백분위: {pos_year}년 LCK {ROLE_KO.get(pos_role)} 선수(한 시즌 {MIN_GAMES}경기 이상) 사이에서의 위치입니다. "
                    "데스처럼 낮을수록 좋은 지표는 낮을수록 높은 백분위가 됩니다.")
 
@@ -313,9 +335,8 @@ with tab_compare:
         lck = pg[(pg["player"] == who) & (pg["scope"] == "LCK")]
         if not isinstance(period, str):
             lck = lck[lck["year"] == period]
-        s = summarize(lck)
-        s["survival"] = -s["deaths_pg"]
-        return s, (lck["role"].mode().iat[0] if not lck.empty else role)
+        r = lck["role"].mode().iat[0] if not lck.empty else role
+        return period_values(who, period, r), r
 
     left, right = st.columns(2)
     with left:
@@ -336,9 +357,12 @@ with tab_compare:
     elif va["games"] == 0 or vb["games"] == 0:
         st.info("선택한 기간에 LCK 기록이 없습니다.")
     else:
-        pa, pb = percentiles(va, ra), percentiles(vb, rb)
-        keys = [k for k in RADAR_FEATURES if not (np.isnan(pa[k]) or np.isnan(pb[k]))]
-        labels = [RADAR_FEATURES[k] for k in keys]
+        # A 선수 포지션의 지표 세트(공통 + 포지션 핵심)로 비교, 백분위는 각자 자기 포지션 기준
+        defs = metric_defs(ra)
+        pa, pb = role_percentiles(va, ra), role_percentiles(vb, rb)
+        keys = [d[0] for d in defs if not (np.isnan(pa.get(d[0], np.nan)) or np.isnan(pb.get(d[0], np.nan)))]
+        names_by_key = {d[0]: d[1] for d in defs}
+        labels = [names_by_key[k] for k in keys]
         fig = go.Figure()
         for name, pct, color in [(f"{display_name(player)} ({period_a})", pa, "#C89B3C"),
                                  (f"{display_name(other)} ({period_b})", pb, "#3B82F6")]:
@@ -347,21 +371,28 @@ with tab_compare:
         fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100], ticksuffix="")), height=450,
                           margin=dict(t=30, b=30), legend=dict(orientation="h", y=-0.1))
         st.plotly_chart(fig, width="stretch")
-        if ra != rb:
-            st.caption(f"두 선수의 포지션이 달라({ROLE_KO.get(ra)} / {ROLE_KO.get(rb)}) 각자 자기 포지션 기준 백분위입니다.")
+        st.caption(f"**{ROLE_KO.get(ra)} 지표**로 비교합니다. " + (
+            f"두 선수의 포지션이 달라({ROLE_KO.get(ra)} / {ROLE_KO.get(rb)}) B 선수는 자기 포지션 기준 백분위입니다. "
+            if ra != rb else "") + "백분위는 같은 포지션 LCK 선수-시즌 전체 중 위치이며, 데스처럼 낮을수록 좋은 "
+            "지표는 낮을수록 높게 표시됩니다.")
 
-        fmt = {"games": "{:.0f}", "win_rate": "{:.0%}", "kda": "{:.2f}", "kp": "{:.0%}",
-               "gold_share": "{:.1%}", "cs_min": "{:.1f}", "deaths_pg": "{:.2f}", "dmg_share": "{:.1%}"}
-        names = {"games": "경기", "win_rate": "승률", "kda": "KDA", "kp": "킬 관여율", "gold_share": "골드 비중",
-                 "cs_min": "분당 CS", "deaths_pg": "경기당 데스", "dmg_share": "딜량 비중"}
-        comp = pd.DataFrame({
-            "지표": list(names.values()),
-            display_name(player): [fmt[k].format(va[k]) if pd.notna(va[k]) else "-" for k in names],
-            display_name(other) + (" (B)" if display_name(other) == display_name(player) else ""):
-                [fmt[k].format(vb[k]) if pd.notna(vb[k]) else "-" for k in names],
-        })
+        def fmt_val(f, v):
+            return f.format(v) if pd.notna(v) else "-"
+
+        b_name = display_name(other) + (" (B)" if display_name(other) == display_name(player) else "")
+        rows = [{"지표": "경기", display_name(player): f"{va['games']}", b_name: f"{vb['games']}", "우세": ""}]
+        for key, label, f, higher, desc, source in defs:
+            a_v, b_v = va.get(key, np.nan), vb.get(key, np.nan)
+            better = ""
+            if pd.notna(a_v) and pd.notna(b_v) and a_v != b_v:
+                better = display_name(player) if (a_v > b_v) == higher else b_name
+            rows.append({"지표": label, display_name(player): fmt_val(f, a_v), b_name: fmt_val(f, b_v),
+                         "우세": better})
+        comp = pd.DataFrame(rows)
+        comp = comp[~((comp[display_name(player)] == "-") & (comp[b_name] == "-"))]
         st.dataframe(comp, hide_index=True, width="stretch")
-        st.caption("생존력 = 경기당 데스가 적을수록 높음. 딜량 비중은 두 선수 모두 2020년 이후 기록이 있을 때만 표시됩니다.")
+        st.caption("딜량은 2020년, 시야 점수는 2019년 이후 기록만 있어 그 전 시즌은 '-'로 표시됩니다. "
+                   "15분 지표는 Oracle's Elixir 데이터가 추가되면 함께 비교됩니다.")
 
 # ------------------------------------------------------------------ 플레이 유형
 with tab_style:
@@ -413,10 +444,7 @@ with tab_style:
         st.markdown("**비슷한 플레이 스타일의 선수**")
         target = st.selectbox("기준 시즌", own["year"].tolist()[::-1], format_func=lambda y: f"{y}년")
         sim = similar_players(player, target, role)
-        sv, logo_cfg = with_logos(sim.assign(선수=sim["player"].map(display_name))
-                                  [["선수", "year", "team", "style", "distance"]]
-                                  .rename(columns={"year": "시즌", "team": "팀", "style": "유형", "distance": "거리"}))
-        st.dataframe(sv, hide_index=True, width="stretch", column_config={
-                         **logo_cfg,
-                         "시즌": st.column_config.NumberColumn(format="%d"),
-                         "거리": st.column_config.NumberColumn(format="%.2f", help="작을수록 비슷합니다.")})
+        show_table(sim.assign(선수=sim["player"].map(display_name))[["선수", "year", "team", "style", "distance"]]
+                   .rename(columns={"year": "시즌", "team": "팀", "style": "유형", "distance": "거리"}),
+                   fmt={"시즌": "{:d}", "거리": "{:.2f}"})
+        st.caption("거리는 표준화한 플레이 지표 사이의 거리로, 작을수록 비슷합니다.")

@@ -7,7 +7,7 @@ from utils import champions as champ
 from utils.data_loader import has_data, load_players, load_rosters, load_schedule, load_tournaments
 from utils.tournaments import standings_from_series, team_year_summary
 from utils.teams import (ROLE_KO, ROLE_ORDER, current_status, display_name, lineage_of, season_aliases,
-                         history_for, history_html, team_label, team_logo,
+                         history_for, history_html, show_table, team_label, team_logo,
                          player_photo, rename_history, team_games, team_info, team_series)
 
 TAB_KO = {"Finals": "결승", "Semifinals": "준결승", "Quarterfinals": "8강",
@@ -176,12 +176,8 @@ with tab_overview:
     if not table.empty:
         st.markdown("**정규 시즌 순위표**")
         tview = table.reset_index().rename(columns={"team": "팀"})
-        tview.insert(1, "로고", tview["팀"].map(team_logo))
-        tview["팀"] = tview["팀"].map(team_label)
-        st.dataframe(tview.style.apply(
-            lambda r: ["background-color: rgba(200,155,60,0.25)" if r["팀"] == team_label(team) else "" for _ in r],
-            axis=1), width="stretch", hide_index=True,
-            column_config={"로고": st.column_config.ImageColumn(width="small")})
+        tview = tview[[c for c in ["순위", "팀"] if c in tview] + [c for c in tview if c not in ("순위", "팀")]]
+        show_table(tview, fmt={"세트득실": "{:+d}"}, highlight=lambda r: team_label(r["팀"]) == team_label(team))
         st.caption("정규 시즌 시리즈 결과 기준 (매치 승수 → 세트 득실 → 동률 팀 간 맞대결 → 세트 승수).")
 
 # ------------------------------------------------------------------ 로스터
@@ -255,7 +251,7 @@ with tab_matches:
         st.markdown("**시즌 흐름 (세트 누적 승률)**")
         st.plotly_chart(fig, width="stretch")
 
-        left, right = st.columns([3, 2])
+        left, right = st.columns([5, 4])
         with left:
             st.markdown("**매치 결과**")
             view = ts.sort_values("datetime_kst", ascending=False).assign(
@@ -263,10 +259,7 @@ with tab_matches:
                 결과=lambda d: d["win"].map({True: "✅ 승", False: "❌ 패"}),
                 스코어=lambda d: d["score"].astype(int).astype(str) + " : " + d["opp_score"].astype(int).astype(str),
                 단계=lambda d: d["tab"].map(tab_ko))
-            view = view.assign(로고=view["opponent"].map(team_logo), 상대=view["opponent"].map(team_label))
-            st.dataframe(view[["날짜", "로고", "상대", "스코어", "결과", "단계"]],
-                         hide_index=True, width="stretch", height=400,
-                         column_config={"로고": st.column_config.ImageColumn(width="small")})
+            show_table(view.assign(상대=view["opponent"])[["날짜", "상대", "스코어", "결과", "단계"]], max_height=420)
         with right:
             st.markdown("**상대 전적**")
             h2h = ts.groupby("opponent").agg(매치승=("win", "sum"), 매치=("win", "size"),
@@ -274,12 +267,10 @@ with tab_matches:
             h2h["매치패"] = h2h["매치"] - h2h["매치승"]
             h2h["승률"] = h2h["세트승"] / (h2h["세트승"] + h2h["세트패"])     # 세트 기준 승률
             h2h = h2h.sort_values(["매치승", "승률"], ascending=False).reset_index()
-            h2h.insert(0, "로고", h2h["opponent"].map(team_logo))
-            h2h["상대"] = h2h["opponent"].map(team_label)
-            st.dataframe(h2h[["로고", "상대", "매치승", "매치패", "세트승", "세트패", "승률"]],
-                         hide_index=True, width="stretch", height=400, column_config={
-                             "로고": st.column_config.ImageColumn(width="small"),
-                             "승률": st.column_config.NumberColumn(format="percent", help="세트 기준 승률")})
+            h2h["상대"] = h2h["opponent"]
+            show_table(h2h[["상대", "매치승", "매치패", "세트승", "세트패", "승률"]], fmt={"승률": "{:.0%}"},
+                       max_height=420)
+            st.caption("승률은 세트 기준입니다.")
 
 # ------------------------------------------------------------------ 챔피언
 with tab_champs:
@@ -324,26 +315,23 @@ with tab_intl:
             g = intl[intl["league_short"] == tour]
             s = intl_s[intl_s["league_short"] == tour].sort_values("datetime_kst")
             result = year_results.get(tour, "-")
-            last_opp = ""
+            last_opp, last_logo = "", None
             if not s.empty and result not in ("우승", "-"):
                 last = s.iloc[-1]                      # 탈락(또는 준우승)이면 마지막 상대
                 last_opp = (f"{team_label(last['opponent'])} "
                             f"({int(last['score'])}:{int(last['opp_score'])} {'승' if last['win'] else '패'})")
+                last_logo = team_logo(last["opponent"])
             rows.append({"대회": tour, "세트 전적": f"{int(g['win'].sum())}승 {int((~g['win']).sum())}패",
                          "세트 승률": g["win"].mean(), "최종 결과": medal.get(result, "") + result,
-                         "마지막 상대": last_opp})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
-                     column_config={"세트 승률": st.column_config.ProgressColumn(
-                         format="percent", min_value=0, max_value=1)})
+                         "마지막 상대": last_opp, "_logo": last_logo})
+        show_table(pd.DataFrame(rows), bars=("세트 승률",), icons={"마지막 상대": "_logo"})
 
         st.markdown("**상대한 해외 팀**")
         opp = intl.groupby("opponent").agg(세트=("win", "size"), 승=("win", "sum")).reset_index()
         opp["지역"] = opp["opponent"].map(lambda t: info.at[t, "region"] if t in info.index else "")
         opp["패"] = opp["세트"] - opp["승"]
-        opp = opp.assign(로고=opp["opponent"].map(team_logo), 상대=opp["opponent"].map(team_label))
-        st.dataframe(opp[["로고", "상대", "지역", "승", "패"]].sort_values("승", ascending=False),
-                     hide_index=True, width="stretch",
-                     column_config={"로고": st.column_config.ImageColumn(width="small")})
+        opp = opp.assign(상대=opp["opponent"])
+        show_table(opp[["상대", "지역", "승", "패"]].sort_values("승", ascending=False), max_height=420)
 
 # ------------------------------------------------------------------ 팀 역사
 with tab_history:
