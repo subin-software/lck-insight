@@ -66,10 +66,17 @@ def render_match(match_id: str) -> None:
     _gm = load_game_mvp()
     set_pog = {int(r.game_in_match): r.pog for r in _gm[_gm["match_id"] == match_id].itertuples()
                if pd.notna(r.game_in_match)}
+    # 스코어 바로 아래: 매치 MVP (세트 POG는 각 세트 카드에 표시)
+    mine_pog = _gm[_gm["match_id"] == match_id]
     if isinstance(match.get("mvp"), str) and match["mvp"]:
-        chips.append(f"🏅 MVP {display_name(match['mvp'])}")
-    elif (_gm["match_id"] == match_id).any():        # 세트 번호를 모르는 보충 기록도 경기 단위로는 보여 준다
-        chips.append("🏅 세트 POG " + " · ".join(display_name(p) for p in _gm.loc[_gm["match_id"] == match_id, "pog"]))
+        mvp_line = f"🏅 MVP <b>{display_name(match['mvp'])}</b>"
+    elif not mine_pog.empty and mine_pog["game_in_match"].isna().all():
+        # 세트 번호를 모르는 보충 기록은 세트 카드에 못 붙이므로 여기에 경기 단위로 보여 준다
+        mvp_line = "🏅 POG " + " · ".join(f"<b>{display_name(p)}</b>" for p in mine_pog["pog"])
+    else:
+        mvp_line = ""
+    mvp_html = (f"<div style='text-align:center;margin-top:10px;font-size:1.05rem;color:{GOLD}'>{mvp_line}</div>"
+                if mvp_line else "")
     chip_html = "".join(f"<span style='font-size:0.75rem;padding:2px 8px;border-radius:999px;"
                         f"background:rgba(128,128,128,0.12);margin:0 3px'>{c}</span>" for c in chips)
     st.markdown(
@@ -79,7 +86,7 @@ def render_match(match_id: str) -> None:
         f"{team_block(match['team1'], None if w1 is None else w1, 'center')}"
         f"<div style='font-size:2.4rem;font-weight:800;min-width:140px;text-align:center'>{score_html}</div>"
         f"{team_block(match['team2'], None if w1 is None else not w1, 'center')}</div>"
-        f"<div style='text-align:center;margin-top:12px'>{chip_html}</div></div>",
+        f"{mvp_html}<div style='text-align:center;margin-top:12px'>{chip_html}</div></div>",
         unsafe_allow_html=True)
 
     games = load_games()

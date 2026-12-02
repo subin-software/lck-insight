@@ -136,7 +136,10 @@ def load_game_mvp() -> pd.DataFrame:
     # Liquipedia 보충분 (collect_liquipedia.py): Leaguepedia에 기록이 없는 경기에만 쓴다
     extra = load_csv("game_mvp_liquipedia")
     if not extra.empty:
-        extra = extra[~extra["match_id"].isin(set(lp.get("match_id", [])))]
+        # Leaguepedia에 세트 POG나 매치 MVP가 이미 있는 경기는 빼고 (Liquipedia 값은 사실상 매치 MVP라 중복 집계 방지)
+        sched = load_csv("schedule")
+        has_mvp = set(sched.loc[sched["mvp"].notna() & (sched["mvp"] != "N/A"), "match_id"]) if "mvp" in sched else set()
+        extra = extra[~extra["match_id"].isin(set(lp.get("match_id", [])) | has_mvp)]
     df = pd.concat([d for d in (lp, extra) if not d.empty], ignore_index=True) if not (lp.empty and extra.empty)         else pd.DataFrame(columns=cols)
     df["game_in_match"] = pd.to_numeric(df["game_in_match"], errors="coerce")
     df["pog"] = canon(df["pog"])

@@ -314,25 +314,32 @@ with tab_final:
         st.markdown("<div style='margin-top:8px;font-size:0.9rem;opacity:0.85'>결승 세트별 POG: " + " · ".join(
             f"{i}세트 <b>{display_name(p)}</b>" for i, p in enumerate(final_pogs, 1)) + "</div>",
             unsafe_allow_html=True)
-    # 2024년까지(LCK)는 매치 MVP 대신 세트마다 POG를 뽑았다 → 세트 POG 기록이 있으면 POG 횟수로 센다
-    set_pogs = pd.Series([p for m in played["match_id"] for p in pogs.get(m, [])], dtype=str)
-    use_pog = not set_pogs.empty
-    mvps = set_pogs if use_pog else (sched["mvp"].dropna() if "mvp" in sched else pd.Series(dtype=str))
-    label = "POG 횟수" if use_pog else "MVP 횟수"
-    if not mvps.empty:
+    # 매치 MVP와 세트 POG를 따로 센다. 둘 다 있는 대회는 합계로 순위를 매기고 두 숫자를 함께 보여 준다
+    pog_s = pd.Series([p for m in played["match_id"] for p in pogs.get(m, [])], dtype=str)
+    mvp_s = played["mvp"].dropna() if "mvp" in played else pd.Series(dtype=str)
+    counts = pd.DataFrame({"MVP": mvp_s.value_counts(), "POG": pog_s.value_counts()}).fillna(0).astype(int)
+    if not counts.empty:
+        if not mvp_s.empty and not pog_s.empty:
+            counts["합계"] = counts["MVP"] + counts["POG"]
+            sort_by, cols = ["합계", "MVP"], ["MVP", "POG", "합계"]
+            title, note = "MVP·POG 순위", "(매치 MVP + 세트 POG 합계 기준)"
+        elif not pog_s.empty:
+            sort_by, cols, title, note = ["POG"], ["POG"], "POG 횟수 순위", "(세트마다 선정된 POG 기준)"
+        else:
+            sort_by, cols, title, note = ["MVP"], ["MVP"], "MVP 횟수 순위", "(매치마다 선정된 MVP 기준)"
         # 이 대회에서 뛴 팀 (MVP 이름은 대소문자가 다르게 적히기도 해서 소문자로도 찾는다)
         tp = load_players()
         tp = tp[tp["page"].isin(pages)].sort_values("datetime_kst")
         team_of = tp.groupby("player")["team"].last()
         team_of_lower = {k.lower(): v for k, v in team_of.items()}
-        top = mvps.value_counts().head(10).rename_axis("mvp").reset_index(name=label)
+        top = counts.sort_values(sort_by, ascending=False).head(10).rename_axis("mvp").reset_index()
         top["_team"] = top["mvp"].map(lambda m: team_of.get(m, team_of_lower.get(str(m).lower())))
         top["선수"] = top.apply(lambda r: player_with_team(r["mvp"], r["_team"]), axis=1)
         top["_logo"] = top["_team"].map(team_logo)
-        top.insert(0, "순위", top[label].rank(method="min", ascending=False).astype(int))
-        st.markdown(f"**이 대회 {label} 순위** " + ("(세트마다 선정된 POG 기준)" if use_pog
-                                                   else "(매치마다 선정된 MVP 기준)"))
-        show_table(top[["순위", "선수", "_logo", label]], icons={"선수": "_logo"})
+        top.insert(0, "순위", top[sort_by[0]].rank(method="min", ascending=False).astype(int))
+        st.markdown(f"**이 대회 {title}** {note}")
+        show_table(top[["순위", "선수", "_logo"] + cols].rename(columns={"MVP": "MVP 횟수", "POG": "POG 횟수"}),
+                   icons={"선수": "_logo"})
         if set(played["match_id"]) & liquipedia_matches():
             st.caption("이 대회의 POG 기록 일부는 [Liquipedia](https://liquipedia.net/leagueoflegends/) "
                        "(CC BY-SA 3.0)에서 보충했습니다.")
