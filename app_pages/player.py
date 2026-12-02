@@ -1,4 +1,4 @@
-"""👤 선수 분석: 커리어 추이, 챔피언 폭, 선수 비교(레이더), 플레이 유형 군집(KMeans)."""
+"""👤 선수 분석: 커리어 추이, 챔피언 폭, 선수 비교(레이더 + 라인 맞대결), 플레이 유형 군집(KMeans)."""
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -9,7 +9,7 @@ from utils import champions as champ
 from utils.data_loader import has_data, load_player_info, nickname_ko
 from utils.tournaments import HONORS, finals_mvps, team_year_summary
 from utils.players import (ARCHETYPES, MIN_GAMES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE, metric_defs,
-                           period_values, player_games, position_percentiles, position_table, role_percentiles,
+                           lane_matchups, period_values, player_games, position_percentiles, position_table, role_percentiles,
                            season_table, similar_players, style_clusters, summarize)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, player_photo, team_label, team_logo
 from utils.teams import show_table
@@ -394,6 +394,85 @@ with tab_compare:
         st.dataframe(comp, hide_index=True, width="stretch")
         st.caption("딜량은 2020년, 시야 점수는 2019년 이후 기록만 있어 그 전 시즌은 '-'로 표시됩니다. "
                    "15분 지표는 Oracle's Elixir 데이터가 추가되면 함께 비교됩니다.")
+
+    # ---------------- 라인 맞대결: 같은 포지션으로 직접 맞붙은 세트만
+    if other is not None:
+        st.divider()
+        an, bn = display_name(player), display_name(other) + (" (B)" if display_name(other) == display_name(player)
+                                                               else "")
+        st.markdown(f"#### 🆚 라인 맞대결 · {an} vs {bn}")
+        h2h = lane_matchups(pg, player, other)
+        if h2h.empty:
+            st.info(f"두 선수가 같은 포지션으로 맞붙은 경기 기록이 없습니다. "
+                    f"(LCK·국제전·해외 리그 기록 기준)")
+        else:
+            st.caption("두 선수가 **같은 포지션으로 서로 다른 팀에서 직접 맞붙은 세트**만 모았습니다 "
+                       "(선택한 기간과 관계없이 전체 기록). 위의 평균 비교가 '누가 전반적으로 더 잘하나'라면, "
+                       "이 기록은 '실제로 붙으면 누가 이기나'입니다.")
+            n, wa = len(h2h), int(h2h["win_a"].sum())
+
+            def team_kda(s):
+                return (h2h[f"kills{s}"].sum() + h2h[f"assists{s}"].sum()) / max(h2h[f"deaths{s}"].sum(), 1)
+
+            def avg_gap(col):
+                d = (h2h[f"{col}_a"] - h2h[f"{col}_b"]).dropna()
+                return d.mean() if len(d) else np.nan
+
+            mc = st.columns(4)
+            mc[0].metric("맞대결 세트 전적", f"{wa}승 {n - wa}패", f"{an} 기준 · 승률 {wa / n:.0%}",
+                         delta_color="off", delta_arrow="off", border=True)
+            mc[1].metric("맞대결 KDA", f"{team_kda('_a'):.2f} : {team_kda('_b'):.2f}", f"{an} : {bn}",
+                         delta_color="off", delta_arrow="off", border=True)
+            for col_box, key, label, f in [(mc[2], "cs", "평균 CS 차이", "{:+.1f}"),
+                                           (mc[3], "gold", "평균 골드 차이", "{:+,.0f}")]:
+                gap = avg_gap(key)
+                col_box.metric(label, f.format(gap) if pd.notna(gap) else "-",
+                               f"{an} − {bn} (경기 종료 시점)", delta_color="off", delta_arrow="off", border=True)
+
+            g1, g2 = st.columns([3, 2])
+            with g1:
+                yearly = (h2h.assign(승자=np.where(h2h["win_a"], an, bn))
+                          .groupby(["year", "승자"]).size().reset_index(name="세트"))
+                fig = px.bar(yearly, x="year", y="세트", color="승자", barmode="group",
+                             color_discrete_map={an: "#C89B3C", bn: "#3B82F6"},
+                             title="연도별 맞대결 승리 세트")
+                fig.update_layout(height=320, margin=dict(t=50, b=10), xaxis_title=None, legend_title=None,
+                                  xaxis=dict(dtick=1))
+                st.plotly_chart(fig, width="stretch")
+            with g2:
+                mu = (h2h.groupby(["champion_a", "champion_b"])
+                      .agg(세트=("win_a", "size"), 승=("win_a", "sum")).reset_index()
+                      .sort_values(["세트", "승"], ascending=False).head(8))
+                mu = mu.assign(아이콘A=mu["champion_a"].map(champ.icon), 아이콘B=mu["champion_b"].map(champ.icon),
+                               **{f"{an} 챔피언": mu["champion_a"].map(champ.name_ko),
+                                  f"{bn} 챔피언": mu["champion_b"].map(champ.name_ko),
+                                  f"{an} 전적": mu["승"].astype(int).astype(str) + "승 "
+                                  + (mu["세트"] - mu["승"]).astype(int).astype(str) + "패"})
+                st.markdown("**자주 나온 챔피언 매치업**")
+                show_table(mu[["아이콘A", f"{an} 챔피언", "아이콘B", f"{bn} 챔피언", f"{an} 전적"]],
+                           icons={f"{an} 챔피언": "아이콘A", f"{bn} 챔피언": "아이콘B"})
+
+            with st.expander(f"맞대결 세트 전체 보기 ({n}세트)"):
+                def kda_txt(r, s):
+                    vals = [r[f"kills{s}"], r[f"deaths{s}"], r[f"assists{s}"]]
+                    return "/".join("-" if pd.isna(v) else str(int(v)) for v in vals)
+
+                log = h2h.iloc[::-1]
+                log = pd.DataFrame({
+                    "날짜": log["datetime_kst"].dt.strftime("%Y.%m.%d"),
+                    "대회": log["tournament"].fillna(""),
+                    "아이콘A": log["champion_a"].map(champ.icon),
+                    f"{an} 챔피언": log["champion_a"].map(champ.name_ko),
+                    f"{an} K/D/A": [kda_txt(r, "_a") for _, r in log.iterrows()],
+                    "아이콘B": log["champion_b"].map(champ.icon),
+                    f"{bn} 챔피언": log["champion_b"].map(champ.name_ko),
+                    f"{bn} K/D/A": [kda_txt(r, "_b") for _, r in log.iterrows()],
+                    "승자": np.where(log["win_a"], an, bn),
+                })
+                show_table(log, icons={f"{an} 챔피언": "아이콘A", f"{bn} 챔피언": "아이콘B"}, max_height=420,
+                           highlight=lambda r: r["승자"] == an)
+                st.caption(f"금색 행은 {an} 선수가 이긴 세트입니다.")
+            st.caption("CS·골드 차이는 라인전(15분)이 아니라 경기가 끝났을 때의 기록 차이입니다.")
 
 # ------------------------------------------------------------------ 플레이 유형
 with tab_style:

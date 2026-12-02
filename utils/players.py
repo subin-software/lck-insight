@@ -298,3 +298,17 @@ def position_percentiles(player: str, year: int, role: str) -> pd.DataFrame:
         rows.append({"key": key, "지표": label, "값": v, "포지션 평균": avg, "백분위": pct, "형식": fmt,
                      "설명": desc, "출처": source, "공통": key in {m[0] for m in COMMON_METRICS}})
     return pd.DataFrame(rows)
+
+
+def lane_matchups(pg: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
+    """두 선수가 같은 포지션으로 서로 다른 팀에서 맞붙은 세트 (a 기준 _a, b 기준 _b 열)."""
+    cols = ["game_id", "match_id", "datetime_kst", "tournament", "scope", "year", "team", "role", "champion",
+            "kills", "deaths", "assists", "cs", "gold", "damage", "win"]
+    left = pg.loc[pg["player"] == a, [c for c in cols if c in pg]]
+    right = pg.loc[pg["player"] == b, [c for c in cols if c in pg and c not in ("match_id", "datetime_kst",
+                                                                              "tournament", "scope", "year")]]
+    m = left.merge(right, on="game_id", suffixes=("_a", "_b"))
+    m = m[(m["role_a"] == m["role_b"]) & (m["team_a"] != m["team_b"])]
+    for s in ("_a", "_b"):
+        m[f"kda{s}"] = (m[f"kills{s}"] + m[f"assists{s}"]) / m[f"deaths{s}"].clip(lower=1)
+    return m.sort_values("datetime_kst")
