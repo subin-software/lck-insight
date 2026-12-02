@@ -553,9 +553,9 @@ LPL/2025 Season/Split 2,LPL 2025 Split 2,Tencent LoL Pro League,2025,Split 2,202
 LTA South/2025 Season/Split 2,LTA South 2025 Split 2,League of Legends Championship of The Americas South,2025,Split 2,2025-04-05,2025-05-18,0,LTA South,FOREIGN
 LCP/2025 Season/Mid Season,LCP 2025 Mid Season,League of Legends Championship Pacific,2025,Split 2,2025-04-19,2025-05-25,0,LCP,FOREIGN
 LTA South/2025 Season/Split 2 Playoffs,LTA South 2025 Split 2 Playoffs,League of Legends Championship of The Americas South,2025,Split 2,2025-05-24,2025-06-15,0,LTA South,FOREIGN
-LEC/2025 Season/Spring Playoffs,LEC 2025 Spring Playoffs,LoL EMEA Championship,2025,Spring,2025-05-24,2025-06-08,0,LEC,FOREIGN
 LPL/2025 Season/Split 2 Playoffs,LPL 2025 Split 2 Playoffs,Tencent LoL Pro League,2025,Split 2,2025-05-24,2025-06-14,0,LPL,FOREIGN
 LTA North/2025 Season/Split 2 Playoffs,LTA North 2025 Split 2 Playoffs,League of Legends Championship of The Americas North,2025,Split 2,2025-05-24,2025-06-15,0,LTA North,FOREIGN
+LEC/2025 Season/Spring Playoffs,LEC 2025 Spring Playoffs,LoL EMEA Championship,2025,Spring,2025-05-24,2025-06-08,0,LEC,FOREIGN
 LCP/2025 Season/Mid Season Qualifying Series,LCP 2025 Mid Season Qualifying Series,League of Legends Championship Pacific,2025,Split 2,2025-05-30,2025-06-08,0,LCP,FOREIGN
 LCK/2025 Season/Road to MSI,LCK 2025 Road to MSI,LoL Champions Korea,2025,Rounds 1-2,2025-06-07,2025-06-15,0,LCK,LCK
 2025 Mid-Season Invitational,MSI 2025,Mid-Season Invitational,2025,,2025-06-27,2025-07-12,0,MSI,INTL
@@ -568,8 +568,8 @@ LCP/2025 Season/Season Finals,LCP 2025 Season Finals,League of Legends Champions
 LEC/2025 Season/Summer Season,LEC 2025 Summer,LoL EMEA Championship,2025,Summer,2025-08-02,2025-08-26,0,LEC,FOREIGN
 LPL/2025 Season/Grand Finals,LPL 2025 Grand Finals,Tencent LoL Pro League,2025,Split 3,2025-08-30,2025-09-21,0,LPL,FOREIGN
 LCK/2025 Season/Season Play-In,LCK 2025 Season Play-In,LoL Champions Korea,2025,Rounds 3-5,2025-09-03,2025-09-07,0,LCK,LCK
-LEC/2025 Season/Summer Playoffs,LEC 2025 Summer Playoffs,LoL EMEA Championship,2025,Summer,2025-09-05,2025-09-28,0,LEC,FOREIGN
 LCP/2025 Season/Season Finals Playoffs,LCP 2025 Season Finals Playoffs,League of Legends Championship Pacific,2025,Split 3,2025-09-05,2025-09-21,0,LCP,FOREIGN
+LEC/2025 Season/Summer Playoffs,LEC 2025 Summer Playoffs,LoL EMEA Championship,2025,Summer,2025-09-05,2025-09-28,0,LEC,FOREIGN
 LCK/2025 Season/Season Playoffs,LCK 2025 Season Playoffs,LoL Champions Korea,2025,Rounds 3-5,2025-09-10,2025-09-28,0,LCK,LCK
 LTA/2025 Season/Regional Championship,LTA 2025 Championship,League of Legends Championship of The Americas,2025,,2025-09-13,2025-09-28,0,LTA,FOREIGN
 2025 Season World Championship/Play-In,Worlds 2025 Play-In,World Championship,2025,,2025-10-14,2025-10-14,1,Worlds,INTL
@@ -607,8 +607,8 @@ LCK/2026 Season/Rounds 3-4,LCK 2026 Rounds 3-4,LoL Champions Korea,2026,Rounds 3
 LCK/2026 Season/Season Play-In,LCK 2026 Season Play-In,LoL Champions Korea,2026,Rounds 3-4,2026-08-26,2026-08-28,0,LCK,LCK
 LPL/2026 Season/Grand Finals,LPL 2026 Grand Finals,Tencent LoL Pro League,2026,Split 3,2026-08-28,2026-09-13,0,LPL,FOREIGN
 LCK/2026 Season/Season Playoffs,LCK 2026 Season Playoffs,LoL Champions Korea,2026,Rounds 3-4,2026-08-29,2026-09-13,0,LCK,LCK
-LEC/2026 Season/Summer Playoffs,LEC 2026 Summer Playoffs,LoL EMEA Championship,2026,Summer,2026-09-05,2026-09-20,0,LEC,FOREIGN
 CBLOL/2026 Season/Split 2 Playoffs,CBLOL 2026 Split 2 Playoffs,Circuit Brazilian League of Legends,2026,Split 2,2026-09-05,2026-10-10,0,CBLOL,FOREIGN
+LEC/2026 Season/Summer Playoffs,LEC 2026 Summer Playoffs,LoL EMEA Championship,2026,Summer,2026-09-05,2026-09-20,0,LEC,FOREIGN
 LCS/2026 Season/Summer Playoffs,LCS 2026 Summer Playoffs,League of Legends Championship Series,2026,Summer,2026-09-12,2026-10-04,0,LCS,FOREIGN
 2026 Season World Championship/Play-In,Worlds 2026 Play-In,World Championship,2026,,2026-10-15,2026-10-18,1,Worlds,INTL
 2026 Season World Championship/Main Event,Worlds 2026 Main Event,World Championship,2026,,2026-10-23,2026-11-14,0,Worlds,INTL
