@@ -312,3 +312,29 @@ def lane_matchups(pg: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
     for s in ("_a", "_b"):
         m[f"kda{s}"] = (m[f"kills{s}"] + m[f"assists{s}"]) / m[f"deaths{s}"].clip(lower=1)
     return m.sort_values("datetime_kst")
+
+
+def teammates(pg: pd.DataFrame, player: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """같은 세트에 같은 팀으로 뛴 팀원 기록 (LCK·국제전).
+
+    반환: (팀원별 요약 표, 세트별 원본 = 내 챔피언·팀원 챔피언·승패)
+    """
+    main = pg[pg["scope"].isin(["LCK", "INTL"])]
+    mine = main.loc[main["player"] == player, ["game_id", "team", "champion", "win", "datetime_kst", "role",
+                                               "page", "year"]]
+    rows = main.loc[main["game_id"].isin(mine["game_id"]) & (main["player"] != player),
+                    ["game_id", "team", "player", "role", "champion"]]
+    both = rows.merge(mine.rename(columns={"champion": "my_champion", "role": "my_role"}), on=["game_id", "team"])
+    if both.empty:
+        return pd.DataFrame(), both
+    both = both.sort_values("datetime_kst")
+    summary = both.groupby("player").agg(
+        games=("game_id", "size"), wins=("win", "sum"), role=("role", lambda s: s.mode().iat[0]),
+        first=("datetime_kst", "min"), last=("datetime_kst", "max"), team=("team", "last"),
+        teams=("team", lambda s: list(dict.fromkeys(s))), last_page=("page", "last"), last_year=("year", "last"))
+    summary["win_rate"] = summary["wins"] / summary["games"]
+    combo = (both.groupby(["player", "my_champion", "champion"]).size().rename("n").reset_index()
+             .sort_values(["player", "n"], ascending=[True, False]).drop_duplicates("player").set_index("player"))
+    summary["top_combo"] = combo[["my_champion", "champion"]].apply(tuple, axis=1)
+    summary["top_combo_n"] = combo["n"]
+    return summary.sort_values(["games", "last"], ascending=False), both

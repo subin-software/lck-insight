@@ -1,4 +1,4 @@
-"""👤 선수 분석: 커리어 추이, 챔피언 폭, 선수 비교(레이더 + 라인 맞대결), 플레이 유형 군집(KMeans)."""
+"""👤 선수 분석: 커리어 추이, 챔피언 폭, 선수 비교(레이더 + 라인 맞대결), 팀원, 플레이 유형 군집(KMeans)."""
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -10,9 +10,10 @@ from utils.data_loader import has_data, load_player_info, nickname_ko
 from utils.tournaments import HONORS, finals_mvps, team_year_summary
 from utils.players import (ARCHETYPES, MIN_GAMES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE, metric_defs,
                            lane_matchups, period_values, player_games, position_percentiles, position_table, role_percentiles,
+                           teammates,
                            season_table, similar_players, style_clusters, summarize)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, player_photo, team_label, team_logo
-from utils.teams import show_table
+from utils.teams import clickable_table, show_table
 
 SCOPE_KO = {"LCK": "LCK", "INTL": "국제전", "FOREIGN": "해외 리그"}
 SCOPE_COLOR = {"LCK": "#C89B3C", "국제전": "#3B82F6", "해외 리그": "#10B981"}
@@ -112,8 +113,14 @@ m[1].metric("통산 KDA", f"{total['kda']:.2f}", border=True)
 m[2].metric("킬 관여율", f"{total['kp']:.0%}", border=True)
 m[3].metric("국제전 경기", f"{int((mine['scope'] == 'INTL').sum())}", border=True)
 
-tab_career, tab_position, tab_champ, tab_compare, tab_style = st.tabs(
-    ["📈 커리어", "🎯 포지션 지표", "🏆 챔피언", "⚔️ 선수 비교", "🧬 플레이 유형"])
+tab_career, tab_position, tab_champ, tab_compare, tab_mates, tab_style = st.tabs(
+    ["📈 커리어", "🎯 포지션 지표", "🏆 챔피언", "⚔️ 선수 비교", "🤝 팀원", "🧬 플레이 유형"])
+
+
+def go_player(who: str) -> None:
+    """다른 선수의 선수 분석 화면으로 이동 (맨 위 선수 선택을 바꾼다)."""
+    st.session_state["player_pick"] = who
+    st.rerun()
 
 # ------------------------------------------------------------------ 커리어
 with tab_career:
@@ -473,6 +480,106 @@ with tab_compare:
                            highlight=lambda r: r["승자"] == an)
                 st.caption(f"금색 행은 {an} 선수가 이긴 세트입니다.")
             st.caption("CS·골드 차이는 라인전(15분)이 아니라 경기가 끝났을 때의 기록 차이입니다.")
+
+# ------------------------------------------------------------------ 팀원
+with tab_mates:
+    mates, together = teammates(pg, player)
+    if mates.empty:
+        st.info("LCK·국제전에서 함께 뛴 팀원 기록이 없습니다.")
+    else:
+        me = display_name(player)
+        st.caption(f"{me} 선수와 **같은 세트에 같은 팀으로 뛴 선수**들입니다 (LCK는 2016년, 국제전은 2011년 이후 기록). "
+                   "카드의 버튼이나 표의 행을 누르면 그 선수의 선수 분석 화면으로 이동합니다.")
+
+        def period(r) -> str:
+            a, b = r["first"].strftime("%Y.%m"), r["last"].strftime("%Y.%m")
+            return a if a == b else f"{a} ~ {b}"
+
+        def combo_text(r) -> str:
+            mine_c, mate_c = r["top_combo"]
+            return f"{champ.name_ko(mine_c)} + {champ.name_ko(mate_c)} ({int(r['top_combo_n'])}회)"
+
+        # 포지션별로 가장 오래(많은 세트) 함께한 팀원
+        st.markdown("#### 포지션별 가장 오래 함께한 팀원")
+        best = [(r, mates[mates["role"] == r].iloc[0]) for r in ROLE_ORDER
+                if r != role and (mates["role"] == r).any()]
+        cols = st.columns(max(len(best), 1))
+        for col, (r, m) in zip(cols, best):
+            who = m.name
+            photo = player_photo(who, [m["last_page"]], int(m["last_year"]) if pd.notna(m["last_year"]) else None,
+                                 m["team"])
+            img = (f"<img src='{photo}' style='width:84px;height:84px;object-fit:cover;object-position:top;"
+                   f"border-radius:50%;border:2px solid #C89B3C'>" if photo else
+                   "<div style='font-size:56px;line-height:84px'>👤</div>")
+            logo = team_logo(m["team"])
+            logo_html = (f"<img src='{logo}' style='width:18px;height:18px;object-fit:contain;"
+                         f"vertical-align:middle;margin-right:4px'>" if logo else "")
+            with col:
+                st.markdown(
+                    f"<div style='border:1px solid rgba(128,128,128,0.2);border-radius:12px;padding:14px 10px;"
+                    f"text-align:center'>"
+                    f"<div style='font-size:0.75rem;opacity:0.6;margin-bottom:6px'>{ROLE_KO.get(r, r)}</div>{img}"
+                    f"<div style='font-weight:800;font-size:1.1rem;margin-top:6px'>{display_name(who)}</div>"
+                    f"<div style='font-size:0.8rem;opacity:0.8'>{logo_html}{team_label(m['team'])}</div>"
+                    f"<div style='margin-top:8px;font-size:0.9rem'><b>{int(m['games'])}</b>세트 · 승률 "
+                    f"<b>{m['win_rate']:.0%}</b></div>"
+                    f"<div style='font-size:0.75rem;opacity:0.6'>{period(m)}</div></div>",
+                    unsafe_allow_html=True)
+                if st.button("선수 정보 보기", key=f"mate_btn_{player}_{r}", width="stretch"):
+                    go_player(who)
+
+        # 전체 팀원 표 (행을 누르면 그 선수로 이동)
+        st.markdown("#### 함께 뛴 팀원 전체")
+        min_g = st.select_slider("최소 함께한 세트 수", options=[1, 5, 10, 20, 50], value=5,
+                                 key=f"mate_min_{player}")
+        shown = mates[mates["games"] >= min_g]
+        st.caption(f"{len(shown)}명 (전체 {len(mates)}명) · 함께한 세트가 많은 순")
+        table = pd.DataFrame({
+            "선수": [display_name(p) for p in shown.index],
+            "포지션": shown["role"].map(ROLE_KO).values,
+            "팀": shown["team"].values,
+            "함께한 세트": shown["games"].values,
+            "승률": shown["win_rate"].values,
+            "기간": [period(r) for _, r in shown.iterrows()],
+            "가장 많이 함께 고른 조합 (나 + 팀원)": [combo_text(r) for _, r in shown.iterrows()],
+        })
+        clicked = clickable_table(table, row_ids=list(shown.index), key=f"mates_{player}_{min_g}",
+                                  bars=("승률",), max_height=460)
+        if clicked:
+            go_player(clicked)
+        st.caption("팀은 마지막으로 함께 뛴 팀입니다. 승률은 함께 뛴 세트의 승률입니다.")
+
+        # 한 팀원과의 챔피언 조합 자세히
+        st.markdown("#### 팀원과의 챔피언 조합")
+        mate = st.selectbox("팀원", list(mates.index), key=f"mate_pick_{player}",
+                            format_func=lambda p: f"{display_name(p)} · {ROLE_KO.get(mates.at[p, 'role'], '')} · "
+                                                  f"{int(mates.at[p, 'games'])}세트")
+        mrow = mates.loc[mate]
+        g = together[together["player"] == mate]
+        c = st.columns(4)
+        c[0].metric("함께한 세트", f"{int(mrow['games'])}", border=True)
+        gap = (mrow["win_rate"] - total["win_rate"]) * 100
+        c[1].metric("함께한 승률", f"{mrow['win_rate']:.0%}",
+                    f"{gap:+.0f}%p (내 통산 대비)" if round(gap) != 0 else "내 통산 승률과 같음",
+                    delta_color="normal" if round(gap) != 0 else "off",
+                    delta_arrow="auto" if round(gap) != 0 else "off", border=True)
+        c[2].metric("함께한 기간", f"{mrow['last'].year - mrow['first'].year + 1}개 연도", period(mrow),
+                    delta_color="off", delta_arrow="off", border=True)
+        c[3].metric("함께한 팀", f"{len(mrow['teams'])}팀", " → ".join(team_label(t) for t in mrow["teams"]),
+                    delta_color="off", delta_arrow="off", border=True)
+        combos = (g.groupby(["my_champion", "champion"]).agg(세트=("win", "size"), 승=("win", "sum"))
+                  .reset_index().sort_values(["세트", "승"], ascending=False).head(10))
+        if not combos.empty:
+            show_table(pd.DataFrame({
+                "아이콘A": combos["my_champion"].map(champ.icon).values,
+                f"{me} 챔피언": combos["my_champion"].map(champ.name_ko).values,
+                "아이콘B": combos["champion"].map(champ.icon).values,
+                f"{display_name(mate)} 챔피언": combos["champion"].map(champ.name_ko).values,
+                "세트": combos["세트"].values,
+                "승률": (combos["승"] / combos["세트"]).values,
+            }), icons={f"{me} 챔피언": "아이콘A", f"{display_name(mate)} 챔피언": "아이콘B"}, bars=("승률",))
+        if st.button(f"{display_name(mate)} 선수 정보 보기", key=f"mate_go_{player}"):
+            go_player(mate)
 
 # ------------------------------------------------------------------ 플레이 유형
 with tab_style:
