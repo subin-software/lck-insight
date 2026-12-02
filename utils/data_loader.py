@@ -123,7 +123,13 @@ def load_schedule() -> pd.DataFrame:
     df["winner"] = pd.to_numeric(df["winner"], errors="coerce")
     df["tab"] = df["tab"].fillna("")
     if "mvp" in df:
-        df["mvp"] = canon(df["mvp"].replace({"N/A": None, "": None}))       # 'N/A' = MVP 기록 없음
+        df["mvp"] = df["mvp"].replace({"N/A": None, "": None})               # 'N/A' = MVP 기록 없음
+        # 직접 채운 매치 MVP (import_manual.py → data/manual_mvp.csv): 기록이 없는 경기에만
+        manual = load_csv("manual_mvp")
+        if not manual.empty:
+            pom = manual[manual["kind"] == "MVP"].drop_duplicates("match_id").set_index("match_id")["player"]
+            df["mvp"] = df["mvp"].fillna(df["match_id"].map(pom))
+        df["mvp"] = canon(df["mvp"])
     tours = load_tournaments()[["page", "scope", "league_short", "year", "split", "stage", "name"]]
     return df.merge(tours.rename(columns={"name": "tournament"}), on="page", how="left")
 
@@ -140,7 +146,16 @@ def load_game_mvp() -> pd.DataFrame:
         sched = load_csv("schedule")
         has_mvp = set(sched.loc[sched["mvp"].notna() & (sched["mvp"] != "N/A"), "match_id"]) if "mvp" in sched else set()
         extra = extra[~extra["match_id"].isin(set(lp.get("match_id", [])) | has_mvp)]
-    df = pd.concat([d for d in (lp, extra) if not d.empty], ignore_index=True) if not (lp.empty and extra.empty)         else pd.DataFrame(columns=cols)
+    # 직접 채운 세트 POG (import_manual.py → data/manual_mvp.csv)
+    manual = load_csv("manual_mvp")
+    if not manual.empty:
+        manual = (manual[manual["kind"] == "POG"].rename(columns={"player": "pog"})
+                  .assign(source="manual")[["match_id", "game_in_match", "game_id", "pog", "source"]])
+        manual = manual[~manual["match_id"].isin(set(lp.get("match_id", [])))]
+        if not extra.empty:
+            extra = extra[~extra["match_id"].isin(set(manual["match_id"]))]
+    frames = [d for d in (lp, extra, manual) if not d.empty]
+    df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols)
     df["game_in_match"] = pd.to_numeric(df["game_in_match"], errors="coerce")
     df["pog"] = canon(df["pog"])
     return df.sort_values(["match_id", "game_in_match"], kind="stable")
