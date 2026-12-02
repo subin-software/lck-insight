@@ -314,6 +314,18 @@ def lane_matchups(pg: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
     return m.sort_values("datetime_kst")
 
 
+def year_ranges(years) -> str:
+    """연도 목록을 이어진 구간으로 묶는다: [2017, 2018, 2019, 2024, 2026] → '2017~2019, 2024, 2026'."""
+    years = sorted(set(years))
+    runs: list[list[int]] = []
+    for y in years:
+        if runs and y == runs[-1][-1] + 1:
+            runs[-1].append(y)
+        else:
+            runs.append([y])
+    return ", ".join(str(r[0]) if len(r) == 1 else f"{r[0]}~{r[-1]}" for r in runs)
+
+
 def teammates(pg: pd.DataFrame, player: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """같은 세트에 같은 팀으로 뛴 팀원 기록 (LCK·국제전).
 
@@ -331,7 +343,8 @@ def teammates(pg: pd.DataFrame, player: str) -> tuple[pd.DataFrame, pd.DataFrame
     summary = both.groupby("player").agg(
         games=("game_id", "size"), wins=("win", "sum"), role=("role", lambda s: s.mode().iat[0]),
         first=("datetime_kst", "min"), last=("datetime_kst", "max"), team=("team", "last"),
-        teams=("team", lambda s: list(dict.fromkeys(s))), last_page=("page", "last"), last_year=("year", "last"))
+        teams=("team", lambda s: list(dict.fromkeys(s))), last_page=("page", "last"), last_year=("year", "last"),
+        years=("year", lambda s: sorted({int(y) for y in s.dropna()})))
     summary["win_rate"] = summary["wins"] / summary["games"]
     combo = (both.groupby(["player", "my_champion", "champion"]).size().rename("n").reset_index()
              .sort_values(["player", "n"], ascending=[True, False]).drop_duplicates("player").set_index("player"))

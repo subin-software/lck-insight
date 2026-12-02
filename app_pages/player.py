@@ -10,7 +10,7 @@ from utils.data_loader import has_data, load_player_info, nickname_ko
 from utils.tournaments import HONORS, finals_mvps, team_year_summary
 from utils.players import (ARCHETYPES, MIN_GAMES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE, metric_defs,
                            lane_matchups, period_values, player_games, position_percentiles, position_table, role_percentiles,
-                           teammates,
+                           teammates, year_ranges,
                            season_table, similar_players, style_clusters, summarize)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, player_photo, team_label, team_logo
 from utils.teams import clickable_table, show_table
@@ -492,8 +492,7 @@ with tab_mates:
                    "카드의 버튼이나 표의 행을 누르면 그 선수의 선수 분석 화면으로 이동합니다.")
 
         def period(r) -> str:
-            a, b = r["first"].strftime("%Y.%m"), r["last"].strftime("%Y.%m")
-            return a if a == b else f"{a} ~ {b}"
+            return year_ranges(r["years"])          # 예: 2017~2019, 2024, 2026
 
         def combo_text(r) -> str:
             mine_c, mate_c = r["top_combo"]
@@ -523,7 +522,7 @@ with tab_mates:
                     f"<div style='font-size:0.8rem;opacity:0.8'>{logo_html}{team_label(m['team'])}</div>"
                     f"<div style='margin-top:8px;font-size:0.9rem'><b>{int(m['games'])}</b>세트 · 승률 "
                     f"<b>{m['win_rate']:.0%}</b></div>"
-                    f"<div style='font-size:0.75rem;opacity:0.6'>{period(m)}</div></div>",
+                    f"<div style='font-size:0.75rem;opacity:0.6'>{period(m).replace('~', '&#126;')}</div></div>",
                     unsafe_allow_html=True)
                 if st.button("선수 정보 보기", key=f"mate_btn_{player}_{r}", width="stretch"):
                     go_player(who)
@@ -540,7 +539,7 @@ with tab_mates:
             "팀": shown["team"].values,
             "함께한 세트": shown["games"].values,
             "승률": shown["win_rate"].values,
-            "기간": [period(r) for _, r in shown.iterrows()],
+            "함께한 시즌": [period(r) for _, r in shown.iterrows()],
             "가장 많이 함께 고른 조합 (나 + 팀원)": [combo_text(r) for _, r in shown.iterrows()],
         })
         clicked = clickable_table(table, row_ids=list(shown.index), key=f"mates_{player}_{min_g}",
@@ -563,10 +562,17 @@ with tab_mates:
                     f"{gap:+.0f}%p (내 통산 대비)" if round(gap) != 0 else "내 통산 승률과 같음",
                     delta_color="normal" if round(gap) != 0 else "off",
                     delta_arrow="auto" if round(gap) != 0 else "off", border=True)
-        c[2].metric("함께한 기간", f"{mrow['last'].year - mrow['first'].year + 1}개 연도", period(mrow),
+        c[2].metric("함께한 시즌", f"{len(mrow['years'])}개 시즌", period(mrow).replace("~", r"\~"),   # '~'가 취소선이 되지 않게
                     delta_color="off", delta_arrow="off", border=True)
-        c[3].metric("함께한 팀", f"{len(mrow['teams'])}팀", " → ".join(team_label(t) for t in mrow["teams"]),
-                    delta_color="off", delta_arrow="off", border=True)
+        # 함께한 팀: 한 줄에 한 팀씩 (로고 + 이름, 함께한 순서대로)
+        team_lines = "".join(
+            f"<div style='display:flex;align-items:center;gap:6px;margin-top:4px;font-size:0.95rem'>"
+            + (f"<img src='{team_logo(t)}' style='width:20px;height:20px;object-fit:contain'>" if team_logo(t) else "")
+            + f"<span>{team_label(t)}</span></div>" for t in mrow["teams"])
+        c[3].markdown(
+            f"<div style='border:1px solid rgba(128,128,128,0.2);border-radius:8px;padding:12px 14px;height:100%'>"
+            f"<div style='font-size:0.875rem;margin-bottom:2px'>함께한 팀 ({len(mrow['teams'])}팀)</div>"
+            f"{team_lines}</div>", unsafe_allow_html=True)
         combos = (g.groupby(["my_champion", "champion"]).agg(세트=("win", "size"), 승=("win", "sum"))
                   .reset_index().sort_values(["세트", "승"], ascending=False).head(10))
         if not combos.empty:
