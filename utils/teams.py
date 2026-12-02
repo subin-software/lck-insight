@@ -357,12 +357,13 @@ def _img(src, size=20, round_=False) -> str:
 
 def table_html(df: pd.DataFrame, team_cols=TEAM_COLUMNS, fmt: dict | None = None, bars=(),
                icons: dict | None = None, highlight=None, max_height: int | None = None, strong=None,
-               row_ids: list | None = None) -> str:
+               row_ids: list | None = None, wrap=()) -> str:
     """보기 전용 표를 HTML로 그린다: 팀 이름 열은 이름 왼쪽에 작은 로고를 붙인다.
 
     fmt: {열: 형식 문자열 또는 함수}, bars: 막대(0~1 비율)로 그릴 열,
     icons: {글자 열: 아이콘 주소 열} (예: 챔피언 이름 옆 아이콘), highlight: 행 → 강조 여부,
-    max_height: 지정하면 그 높이에서 스크롤, strong: (행, 열) → 굵게 표시할지 (예: 승리 팀).
+    max_height: 지정하면 그 높이에서 스크롤, strong: (행, 열) → 굵게 표시할지 (예: 승리 팀),
+    wrap: 긴 글을 여러 줄로 감쌀 열 (나머지 열은 한 줄).
     """
     fmt, icons = fmt or {}, icons or {}
     hidden = set(icons.values())
@@ -407,7 +408,8 @@ def table_html(df: pd.DataFrame, team_cols=TEAM_COLUMNS, fmt: dict | None = None
         rid = f" data-id='{_esc(row_ids[len(body_ids)])}'" if row_ids is not None else ""
         body_ids.append(1)
         body += (f"<tr{rid} style='" + bg + "'>" + "".join(
-            f"<td style='{pad};{align(c)};border-bottom:1px solid {line}'>{cell(c, row[c], row)}</td>"
+            f"<td style='{pad};{align(c)};border-bottom:1px solid {line}"
+            f"{';white-space:normal;min-width:220px;line-height:1.5' if c in wrap else ''}'>{cell(c, row[c], row)}</td>"
             for c in cols) + "</tr>")
     scroll = f"max-height:{max_height}px;overflow-y:auto;" if max_height else ""
     return (f"<div style='{scroll}overflow-x:auto;border:1px solid {line};border-radius:10px;margin-bottom:12px'>"

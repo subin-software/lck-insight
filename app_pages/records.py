@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from utils import champions as champ
-from utils.data_loader import has_data, load_game_mvp, load_games, load_schedule
+from utils.data_loader import has_data, load_games
 from utils.match_view import render_match
 from utils.players import player_games
 from utils.teams import ROLE_KO, clickable_table, display_name, show_table, team_series
@@ -31,16 +31,6 @@ def player_rows() -> pd.DataFrame:
     p = player_games(include_foreign=False)
     p = p[p["scope"].isin(["LCK", "INTL"])]
     return p.merge(load_games()[["game_id", "match_id"]], on="game_id", how="left")
-
-
-@st.cache_data
-def pog_mvp_rows() -> pd.DataFrame:
-    """선수별 POG(세트)·MVP(매치) 수상 기록 한 줄씩 (match_id, player, kind)."""
-    gm = load_game_mvp()[["match_id", "pog"]].rename(columns={"pog": "player"}).assign(kind="POG")
-    sc = load_schedule()
-    mv = sc.loc[sc["mvp"].notna(), ["match_id", "mvp"]].rename(columns={"mvp": "player"}).assign(kind="MVP")
-    out = pd.concat([gm, mv], ignore_index=True)
-    return out.merge(sc[["match_id", "scope", "year"]], on="match_id", how="left")
 
 
 pr = player_rows()
@@ -153,8 +143,6 @@ with tab_match:
 
 # ------------------------------------------------------------------ 통산 기록
 with tab_career:
-    awards = pog_mvp_rows()
-    awards = awards[awards["scope"].isin(scopes) & awards["year"].between(y0, y1)]
     agg = P.groupby("player").agg(경기=("game_id", "size"), 승리=("win", "sum"), 킬=("kills", "sum"),
                                   데스=("deaths", "sum"), 어시스트=("assists", "sum"),
                                   챔피언=("champion", "nunique"), 포지션=("role", lambda s: s.mode().iat[0]))
@@ -162,15 +150,10 @@ with tab_career:
     agg["최근 팀"] = last_team
     agg["KDA"] = (agg["킬"] + agg["어시스트"]) / agg["데스"].clip(lower=1)
     agg["승률"] = agg["승리"] / agg["경기"]
-    cnt = awards.groupby(["player", "kind"]).size().unstack(fill_value=0)
-    agg["POG"] = cnt["POG"] if "POG" in cnt else 0
-    agg["MVP"] = cnt["MVP"] if "MVP" in cnt else 0
-    agg[["POG", "MVP"]] = agg[["POG", "MVP"]].fillna(0).astype(int)
-    agg["POG+MVP"] = agg["POG"] + agg["MVP"]
 
     min_games = 200 if scope_name != "국제전" else 50
     CAREER = {"최다 경기": "경기", "최다 승리": "승리", "최다 킬": "킬", "최다 어시스트": "어시스트",
-              "최다 POG·MVP": "POG+MVP", "최다 챔피언 수": "챔피언",
+              "최다 챔피언 수": "챔피언",
               f"최고 KDA ({min_games}경기 이상)": "KDA", f"최고 승률 ({min_games}경기 이상)": "승률"}
     rec = st.segmented_control("기록", list(CAREER), default="최다 경기", key="rec_career") or "최다 경기"
     col = CAREER[rec]
@@ -181,15 +164,38 @@ with tab_career:
     top["포지션"] = top["포지션"].map(ROLE_KO)
     top = top.rename(columns={"최근 팀": "팀"})
     show_cols = ["순위", "선수", "포지션", "팀", col] + [c for c in ["경기", "승률", "KDA"] if c != col]
-    if col == "POG+MVP":
-        show_cols = ["순위", "선수", "포지션", "팀", "POG+MVP", "POG", "MVP", "경기"]
     show_table(top[show_cols], fmt={"KDA": "{:.2f}", "승률": "{:.0%}"},
                highlight=lambda r: r["순위"] == 1)
-    st.caption("팀은 그 선수의 가장 최근 소속입니다. POG는 세트별 Player of the Game(2024년까지 LCK 등), "
-               "MVP는 매치 MVP입니다. 공개된 기록이 없는 경기(LCK 2016 서머·2017 스프링, 일부 국제전)는 빠져 있어 "
-               "실제보다 적을 수 있습니다.")
+    st.caption("팀은 그 선수의 가장 최근 소속입니다. 같은 기록이면 경기 수가 많은 선수가 위에 있습니다.")
 
 # ------------------------------------------------------------------ 팀 최다 연승
+SHORT_WORDS = {"Esports World Cup": "EWC", "Main Event": "본선", "Play-In": "플레이인", "Playoffs": "플레이오프",
+               "Road to MSI": "MSI 선발전", "Regional Finals": "선발전", "Rounds": "라운드",
+               "Spring": "스프링", "Summer": "서머"}
+
+
+def tournament_path(names: list[str]) -> str:
+    """연승 동안 거친 대회를 짧게 잇는다: 같은 리그·연도가 이어지면 한 번만 쓴다.
+    예: LCK 2025 라운드 1-2 · MSI 선발전 → MSI 2025 → EWC 2025 → LCK 2025 라운드 3-5"""
+    groups: list[tuple[str, list[str]]] = []
+    for name in names:
+        for en, ko in SHORT_WORDS.items():
+            name = name.replace(en, ko)
+        words = name.split()
+        year_at = next((i for i, w in enumerate(words) if w.isdigit() and len(w) == 4), None)
+        head = " ".join(words[:year_at + 1]) if year_at is not None else name
+        rest = " ".join(words[year_at + 1:]) if year_at is not None else ""
+        if groups and groups[-1][0] == head:
+            prev = next((r for r in reversed(groups[-1][1]) if r), "")
+            if prev and rest.split()[:1] == prev.split()[:1] and len(rest.split()) > 1:
+                rest = " ".join(rest.split()[1:])          # 'Spring · Spring 플레이오프' → 'Spring · 플레이오프'
+            groups[-1][1].append(rest)
+        else:
+            groups.append((head, [rest]))
+    return " → ".join(head + (" " + " · ".join(r for r in rests if r) if any(rests) else "")
+                      for head, rests in groups)
+
+
 with tab_streak:
     st.caption("매치(시리즈) 단위 연승입니다. 같은 범위·기간의 경기만 이어서 셉니다 "
                "(예: 'LCK'를 고르면 LCK 경기끼리만 이어 셈). 해외 팀과 2016년 이전 LCK 팀은 국제전 경기만 이어서 셉니다.")
@@ -208,12 +214,12 @@ with tab_streak:
                          "끝": r["datetime_kst"].iloc[-1].strftime(DATE),
                          "연승을 끊은 팀": ended["opponent"] if ended is not None else (
                              "진행 중" if latest - r["datetime_kst"].iloc[-1] < pd.Timedelta(days=150) else "-"),
-                         "대회": " → ".join(dict.fromkeys(r["tournament"].dropna()))})
+                         "거친 대회": tournament_path(list(dict.fromkeys(r["tournament"].dropna())))})
     if not runs:
         st.info("이 범위에는 기록이 없습니다.")
     else:
         top = pd.DataFrame(runs).sort_values(["연승", "시작"], ascending=[False, True]).head(15)
         top.insert(0, "순위", top["연승"].rank(method="min", ascending=False).astype(int))
-        top["대회"] = top["대회"].str.slice(0, 60)
-        show_table(top, team_cols=("팀", "연승을 끊은 팀"), highlight=lambda r: r["연승을 끊은 팀"] == "진행 중")
+        show_table(top, team_cols=("팀", "연승을 끊은 팀"), wrap=("거친 대회",),
+                   highlight=lambda r: r["연승을 끊은 팀"] == "진행 중")
         st.caption("금색 행은 아직 이어지고 있는 연승입니다. 팀 이름은 그 경기 당시의 이름입니다.")
