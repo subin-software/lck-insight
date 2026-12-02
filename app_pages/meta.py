@@ -8,7 +8,7 @@ import streamlit as st
 from utils import champions as champ
 from utils.data_loader import has_data
 from utils.meta import champion_table, filtered_games, patch_key, patch_trend
-from utils.teams import ROLE_KO, ROLE_ORDER, team_games, team_label, team_logo
+from utils.teams import ROLE_KO, ROLE_ORDER, season_aliases, team_games, team_label, team_logo
 
 st.title("📊 메타 분석")
 st.caption("연도·대회·패치를 고르면 그 기간에 어떤 챔피언이 많이 뽑히고 금지(밴)됐는지, 승률은 어땠는지, "
@@ -163,11 +163,13 @@ with tab_trend:
 
 # ------------------------------------------------------------------ 팀별 선호 챔피언
 with tab_team:
-    picks = champ.explode_champions(tg, "picks")
+    # 기간 중 이름이 바뀐 팀(예: DRX → Kiwoom DRX)은 그 기간에 마지막으로 쓴 이름 하나로 합친다
+    tg_merged = tg.assign(team=tg["team"].map(season_aliases(tg))) if not tg.empty else tg
+    picks = champ.explode_champions(tg_merged, "picks")
     if picks.empty:
         st.info("데이터가 없습니다.")
     else:
-        sets_by_team = tg.groupby("team")["game_id"].nunique().sort_values(ascending=False)
+        sets_by_team = tg_merged.groupby("team")["game_id"].nunique().sort_values(ascending=False)
         LINE = "rgba(128,128,128,0.22)"
         rows = ""
         for team, n_sets in sets_by_team.head(20).items():
@@ -193,4 +195,5 @@ with tab_team:
         st.markdown("**팀별로 가장 많이 고른 챔피언 5개**")
         st.markdown(f"<div style='border:1px solid {LINE};border-radius:12px;padding:4px 12px'>{rows}</div>",
                     unsafe_allow_html=True)
-        st.caption("같은 메타 안에서도 팀마다 선호하는 챔피언이 다릅니다. 세트 수가 많은 팀부터 20팀을 보여줍니다.")
+        st.caption("같은 메타 안에서도 팀마다 선호하는 챔피언이 다릅니다. 세트 수가 많은 팀부터 20팀을 보여줍니다. "
+                   "이름이 바뀐 팀은 선택한 기간에 마지막으로 쓴 이름으로 합쳐서 셉니다.")

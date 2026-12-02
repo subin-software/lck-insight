@@ -78,6 +78,23 @@ def load_games() -> pd.DataFrame:
 
 
 @st.cache_data
+def player_canon() -> dict:
+    """경기 기록 속 선수 표기 → 현재 선수 페이지 (data/player_aliases.csv).
+
+    Leaguepedia는 같은 선수가 대소문자만 다르게(Knight / knight) 적히거나 ID를 바꾼 뒤(Cry → Zet)
+    옛 표기로 남아 있는 경우가 있어, 선수 리다이렉트(PlayerRedirects)로 한 사람으로 묶는다.
+    """
+    df = load_csv("player_aliases")
+    return dict(zip(df["alias"], df["page"])) if not df.empty else {}
+
+
+def canon(series: pd.Series) -> pd.Series:
+    """선수 이름 열을 현재 선수 페이지 이름으로 바꾼다."""
+    m = player_canon()
+    return series.map(lambda n: m.get(n, n)) if m else series
+
+
+@st.cache_data
 def load_players(include_foreign: bool = False) -> pd.DataFrame:
     frames = [load_csv("players")]
     if include_foreign:
@@ -85,6 +102,7 @@ def load_players(include_foreign: bool = False) -> pd.DataFrame:
     df = pd.concat([f for f in frames if not f.empty], ignore_index=True)
     if df.empty:
         return df
+    df["player"] = canon(df["player"])
     df["datetime_kst"] = _to_kst(df["datetime_utc"])
     for col in ["kills", "deaths", "assists", "cs", "gold", "damage", "vision",
                 "team_kills", "team_gold"]:
@@ -104,8 +122,38 @@ def load_schedule() -> pd.DataFrame:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df["winner"] = pd.to_numeric(df["winner"], errors="coerce")
     df["tab"] = df["tab"].fillna("")
+    if "mvp" in df:
+        df["mvp"] = canon(df["mvp"].replace({"N/A": None, "": None}))       # 'N/A' = MVP 기록 없음
     tours = load_tournaments()[["page", "scope", "league_short", "year", "split", "stage", "name"]]
     return df.merge(tours.rename(columns={"name": "tournament"}), on="page", how="left")
+
+
+@st.cache_data
+def load_game_mvp() -> pd.DataFrame:
+    """세트별 POG (match_id, game_in_match, game_id, pog). 2024년까지 LCK는 매치 MVP 대신 세트마다 POG를 뽑았다."""
+    cols = ["match_id", "page", "game_in_match", "game_id", "pog", "source"]
+    lp = load_csv("game_mvp").assign(source="leaguepedia")
+    # Liquipedia 보충분 (collect_liquipedia.py): Leaguepedia에 기록이 없는 경기에만 쓴다
+    extra = load_csv("game_mvp_liquipedia")
+    if not extra.empty:
+        extra = extra[~extra["match_id"].isin(set(lp.get("match_id", [])))]
+    df = pd.concat([d for d in (lp, extra) if not d.empty], ignore_index=True) if not (lp.empty and extra.empty)         else pd.DataFrame(columns=cols)
+    df["game_in_match"] = pd.to_numeric(df["game_in_match"], errors="coerce")
+    df["pog"] = canon(df["pog"])
+    return df.sort_values(["match_id", "game_in_match"], kind="stable")
+
+
+@st.cache_data
+def match_pogs() -> dict:
+    """매치 ID → 세트 순서대로의 POG 목록."""
+    return load_game_mvp().groupby("match_id", sort=False)["pog"].apply(list).to_dict()
+
+
+@st.cache_data
+def liquipedia_matches() -> set:
+    """POG를 Liquipedia에서 보충한 경기 ID (출처 표시용)."""
+    gm = load_game_mvp()
+    return set(gm.loc[gm["source"] == "liquipedia", "match_id"])
 
 
 @st.cache_data
@@ -113,6 +161,7 @@ def load_rosters() -> pd.DataFrame:
     df = load_csv("rosters").copy()
     if df.empty:
         return df
+    df["player"] = canon(df["player"])
     tours = load_tournaments()[["page", "scope", "year", "split", "stage"]]
     return df.merge(tours, on="page", how="left")
 
@@ -136,10 +185,31 @@ def load_champions() -> pd.DataFrame:
 
 
 @st.cache_data
+def nickname_ko_map() -> dict:
+    """data/nickname_ko.json: 닉네임(소문자) → 한글 읽기 (예: faker → 페이커)."""
+    import json
+    path = DATA_DIR / "nickname_ko.json"
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {k.strip().lower(): v for k, v in data.items() if not k.startswith("_")}
+
+
+def nickname_ko(player: str) -> str:
+    """선수의 한글 닉네임 (없으면 빈 문자열)."""
+    return nickname_ko_map().get(str(player).split(" (")[0].strip().lower(), "")
+
+
+@st.cache_data
 def load_player_info() -> pd.DataFrame:
     """선수 프로필 (한글 본명, 영문 이름, 국적, 생년월일). index = 선수 페이지 이름."""
     df = load_csv("player_info")
-    return df.drop_duplicates("player").set_index("player") if not df.empty else df
+    if df.empty:
+        return df
+    df["player"] = canon(df["player"])
+    # 같은 선수의 여러 표기 중 한글 이름이 있는 행을 남긴다
+    df = df.sort_values("native_name", na_position="last")
+    return df.drop_duplicates("player").set_index("player")
 
 
 @st.cache_data
@@ -148,6 +218,7 @@ def load_player_images() -> pd.DataFrame:
     df = load_csv("player_images").copy()
     if df.empty:
         return df
+    df["player"] = canon(df["player"])
     tours = load_tournaments()[["page", "year", "date_start"]]
     df = df.merge(tours, on="page", how="left")
     # 대회 정보가 없는 사진은 파일 이름 속 연도(예: 'T1 Faker 2024 Split 2.png')로 보충

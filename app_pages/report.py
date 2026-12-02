@@ -4,7 +4,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from utils.data_loader import has_data, load_tournaments
+from utils.data_loader import has_data, load_tournaments, nickname_ko
 from utils.players import player_games
 from utils.teams import ROLE_KO, display_name, season_aliases, team_games
 from utils.teams import with_logos
@@ -65,7 +65,8 @@ with st.container(border=True):
             .sort_values("games", ascending=False)
         player = st.selectbox(
             "선수", list(idx.index), index=None, placeholder="선수를 선택하거나 이름을 입력하세요",
-            format_func=lambda p: f"{display_name(p)} · {ROLE_KO.get(idx.at[p, 'role'], '')} · {idx.at[p, 'team']}")
+            format_func=lambda p: f"{display_name(p)}{' · ' + nickname_ko(p) if nickname_ko(p) else ''} · "
+                            f"{ROLE_KO.get(idx.at[p, 'role'], '')} · {idx.at[p, 'team']}")
         if player:
             with st.spinner("리포트를 만드는 중입니다..."):
                 data, xlsx, pdf = build_player(player)

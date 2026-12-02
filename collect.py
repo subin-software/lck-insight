@@ -125,6 +125,10 @@ SCHEDULE_FIELDS = {
     "MS.Team2Score": "team2_score", "MS.Winner": "winner", "MS.BestOf": "best_of",
     "MS.Tab": "tab", "MS.Round": "round", "MS.MVP": "mvp",
 }
+GAME_MVP_FIELDS = {   # 세트별 POG (2024년까지 LCK는 매치 MVP 대신 세트마다 POG를 뽑았다)
+    "MSG.MatchId": "match_id", "MSG.OverviewPage": "page", "MSG.N_GameInMatch": "game_in_match",
+    "MSG.GameId": "game_id", "MSG.MVP": "pog",
+}
 PLAYER_INFO_FIELDS = {
     "P.OverviewPage": "player", "P.ID": "id", "P.Name": "name", "P.NativeName": "native_name",
     "P.Country": "country", "P.Birthdate": "birthdate", "P.IsRetired": "is_retired",
@@ -260,6 +264,16 @@ def fetch_schedule(since: str | None) -> pd.DataFrame:
                        order_by="MS.DateTime_UTC,MS.MatchId", label="일정")
 
 
+def fetch_game_mvp(min_year: int | None) -> pd.DataFrame:
+    """세트별 POG. 기록이 있는 세트만 남긴다 ('N/A'는 기록 없음)."""
+    where = WHERE_SCOPE + ' AND MSG.MVP IS NOT NULL AND MSG.MVP != "" AND MSG.MVP != "N/A"'
+    if min_year:
+        where += f' AND T.Year >= "{min_year}"'
+    return cargo_query("MatchScheduleGame=MSG,Tournaments=T", GAME_MVP_FIELDS, where=where,
+                       join_on="MSG.OverviewPage=T.OverviewPage",
+                       order_by="MSG.MatchId,MSG.N_GameInMatch", label="세트 POG")
+
+
 def fetch_rosters(min_year: int | None) -> pd.DataFrame:
     where = WHERE_SCOPE + (f' AND T.Year >= "{min_year}"' if min_year else "")
     return cargo_query("TournamentPlayers=TP,Tournaments=T", ROSTER_FIELDS, where=where,
@@ -301,6 +315,13 @@ def resolve_player_pages(names) -> dict[str, str]:
             for n in lower.get(alias.lower(), []):
                 out[n] = page
     return out
+
+
+def fetch_player_aliases(names) -> pd.DataFrame:
+    """같은 선수의 다른 표기(대소문자 차이, 바꾸기 전 ID) → 현재 선수 페이지. 표기와 페이지가 다른 것만 남긴다."""
+    pages = resolve_player_pages(names)
+    rows = [{"alias": n, "page": p} for n, p in pages.items() if p and p != n]
+    return pd.DataFrame(rows, columns=["alias", "page"])
 
 
 def fetch_player_info(player_names) -> pd.DataFrame:
@@ -474,6 +495,12 @@ def main(full: bool = False) -> None:
     foreign_new = fetch_foreign_players(alumni, foreign_since)
     foreign = upsert(foreign_old, foreign_new, ["game_id", "player", "team"])
 
+    # 새 경기에 나온 선수 이름이 다른 표기(대소문자·옛 ID)인지 확인해 한 사람으로 묶는다
+    alias_targets = set(players_new["player"]) | set(foreign_new["player"])
+    aliases = upsert(read("player_aliases") if not full else pd.DataFrame(),
+                     fetch_player_aliases(alias_targets if incremental else
+                                          set(players["player"]) | set(foreign["player"])), ["alias"])
+
     # 새 경기에 나온 선수만 사진 목록을 다시 받는다 (새 시즌 사진은 새 경기와 함께 올라온다)
     photo_targets = set(players_new["player"]) | set(foreign_new["player"])
     images = upsert(pd.DataFrame() if full else read("player_images"),
@@ -483,6 +510,10 @@ def main(full: bool = False) -> None:
                       ).strftime("%Y-%m-%d") if incremental else None
     schedule = upsert(pd.DataFrame() if full else read("schedule"),
                       fetch_schedule(schedule_since), ["match_id"])
+
+    game_mvp = upsert(pd.DataFrame() if full else read("game_mvp"),
+                      fetch_game_mvp(datetime.now(KST).year - 1 if incremental else None),
+                      ["match_id", "game_in_match"])
 
     roster_min_year = datetime.now(KST).year - 1 if incremental else None
     rosters = upsert(pd.DataFrame() if full else read("rosters"),
@@ -505,7 +536,8 @@ def main(full: bool = False) -> None:
 
     for name, df in [("tournaments", tournaments), ("games", games), ("players", players),
                      ("players_foreign", foreign), ("player_images", images),
-                     ("schedule", schedule), ("rosters", rosters),
+                     ("schedule", schedule), ("game_mvp", game_mvp), ("rosters", rosters),
+                     ("player_aliases", aliases),
                      ("teams", teams), ("team_redirects", redirects), ("team_renames", renames),
                      ("champions", champions), ("player_info", player_info),
                      ("tournament_results", results)]:
@@ -525,13 +557,17 @@ def collect_all_images() -> None:
 
 
 def collect_extras() -> None:
-    """나중에 추가한 항목(경기 MVP, 선수 프로필, 대회 결과)을 기존 데이터 전체에 대해 한 번 받는다."""
+    """나중에 추가한 항목(경기 MVP·세트 POG, 선수 프로필, 대회 결과)을 기존 데이터 전체에 대해 한 번 받는다."""
     schedule = fetch_schedule(None)                      # MVP 열을 채우기 위해 일정 전체를 다시 받는다
+    game_mvp = fetch_game_mvp(None)
     names = set(read("players").get("player", [])) | set(read("players_foreign").get("player", []))
     info = fetch_player_info(names)
+    aliases = fetch_player_aliases(names)
     tours = read("tournaments")
     results = fetch_tournament_results(tours.loc[tours["scope"].isin(["LCK", "INTL"]), "page"])
-    for name, df in [("schedule", schedule), ("player_info", info), ("tournament_results", results)]:
+    for name, df in [("schedule", schedule), ("game_mvp", game_mvp), ("player_info", info),
+                     ("player_aliases", aliases),
+                     ("tournament_results", results)]:
         write(name, df)
         print(f"  저장: {name}.csv ({len(df)}행)", flush=True)
 
@@ -541,7 +577,7 @@ if __name__ == "__main__":
     parser.add_argument("--full", action="store_true", help="처음부터 전체 다시 수집")
     parser.add_argument("--probe", action="store_true", help="필드 확인용으로 2행씩만 조회")
     parser.add_argument("--images", action="store_true", help="기존 선수 전체의 사진 목록만 수집")
-    parser.add_argument("--extras", action="store_true", help="경기 MVP·선수 프로필·대회 결과만 전체 수집")
+    parser.add_argument("--extras", action="store_true", help="경기 MVP·세트 POG·선수 프로필·대회 결과만 전체 수집")
     args = parser.parse_args()
     try:
         if args.probe:

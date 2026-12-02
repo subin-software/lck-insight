@@ -90,9 +90,6 @@ info = team_info()
 names = lineage_of(team)
 
 # ------------------------------------------------------------------ 헤더
-h1, h2 = st.columns([1, 8])
-if team in info.index and isinstance(info.at[team, "logo"], str):
-    h1.image(info.at[team, "logo"], width=72)
 sub = f"{year}년 {split}"
 used = season_names.get(team, [team])
 if len(used) > 1:
@@ -101,10 +98,17 @@ if len(used) > 1:
     sub += f" · 이 기간 중 이름 변경: {' → '.join(sorted(used, key=first.get))}"
 latest, disbanded = current_status(team)
 if latest != team:
-    sub += f" · 현재 팀 이름: **{team_label(latest)}**"
+    sub += f" · 현재 팀 이름: <b>{team_label(latest)}</b>"
 elif disbanded:
     sub += " · 해체된 팀"
-h2.markdown(f"## {team_label(team)}\n{sub}")
+# 로고와 팀 이름을 한 줄에 놓고 세로 가운데를 맞춘다 (로고는 정사각형 틀 안에서 비율 유지)
+logo_url = info.at[team, "logo"] if team in info.index and isinstance(info.at[team, "logo"], str) else None
+logo_html = (f"<img src='{logo_url}' style='width:64px;height:64px;object-fit:contain;flex-shrink:0'>"
+             if logo_url else "")
+st.markdown(
+    f"<div style='display:flex;align-items:center;gap:16px;margin:6px 0 10px'>{logo_html}"
+    f"<div><div style='font-size:2rem;font-weight:700;line-height:1.15'>{team_label(team)}</div>"
+    f"<div style='opacity:0.75;margin-top:4px'>{sub}</div></div></div>", unsafe_allow_html=True)
 
 tab_overview, tab_roster, tab_matches, tab_champs, tab_intl, tab_history = st.tabs(
     ["📋 개요", "👥 로스터", "📈 경기 기록", "🏆 챔피언", "🌏 국제전", "🕰️ 팀 역사"])

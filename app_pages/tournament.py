@@ -4,10 +4,11 @@ import streamlit as st
 
 from utils import champions as champ
 from utils.bracket import render_stage, split_stages
-from utils.data_loader import has_data, load_players, load_tournaments
+from utils.data_loader import has_data, liquipedia_matches, load_players, load_tournaments, match_pogs
 from utils.meta import champion_table
 from utils.teams import display_name, season_aliases, team_games, team_info
-from utils.teams import ROLE_KO, show_table, team_label, team_logo
+from utils.match_view import render_match
+from utils.teams import ROLE_KO, clickable_table, player_photo, show_table, team_label, team_logo
 from utils.tournaments import (INTL_ORDER, cup_group_table, event_schedule, events, official_results,
                                standings_from_series)
 
@@ -18,6 +19,19 @@ def player_with_team(player: str, team) -> str:
     return f"{name} ({team_label(team)})" if isinstance(team, str) else name
 
 
+@st.dialog("경기 상세", width="large")
+def show_match_dialog(match_id: str) -> None:
+    render_match(match_id)
+
+
+def mvp_label(mvp, match_id) -> str:
+    """매치 MVP가 있으면 그 선수, 없으면 세트별 POG를 세트 순서대로 (예: 'Faker · Zeus')."""
+    if isinstance(mvp, str) and mvp:
+        return display_name(mvp)
+    return " · ".join(display_name(p) for p in pogs.get(match_id, []))
+
+
+pogs = match_pogs()
 GOLD, SILVER, BRONZE = "#C89B3C", "#9CA3AF", "#B45309"
 TAB_KO = {"Finals": "결승", "Semifinals": "준결승", "Quarterfinals": "8강"}
 
@@ -260,24 +274,70 @@ with tab_final:
         f"<div style='text-align:center;opacity:0.7;font-size:0.85rem;margin-top:6px'>"
         f"{final['datetime_kst']:%Y.%m.%d %H:%M} (한국 시간) · {tab_ko(final['tab'])}</div>",
         unsafe_allow_html=True)
+    final_pogs = pogs.get(final["match_id"], [])
+    fp = load_players()
+    fp = fp[fp["game_id"].isin(eg.loc[eg["match_id"] == final["match_id"], "game_id"])]
+
+    def mvp_card(player: str, title: str, big: bool = True) -> str:
+        """결승 MVP를 주인공처럼: 큰 사진 + 금색 테두리 + 결승 기록."""
+        mine = fp[fp["player"] == player]
+        team = mine["team"].iloc[0] if not mine.empty else None
+        photo = player_photo(player, [final["page"]], int(final["year"]) if pd.notna(final.get("year")) else None,
+                             team)
+        k, d_, a = (int(mine[c].sum()) for c in ("kills", "deaths", "assists")) if not mine.empty else (0, 0, 0)
+        champs = " ".join(f"<img src='{champ.icon(c)}' title='{champ.name_ko(c)}' style='width:30px;height:30px;"
+                          f"border-radius:6px'>" for c in mine["champion"] if champ.icon(c))
+        size = 150 if big else 96
+        img = (f"<img src='{photo}' style='width:{size}px;height:{int(size * 1.2)}px;object-fit:cover;"
+               f"object-position:top;border-radius:12px;border:2px solid {GOLD}'>" if photo
+               else f"<div style='font-size:{size // 2}px'>👤</div>")
+        stats = (f"<div style='margin-top:8px;font-size:0.95rem'>결승 KDA <b>{k}/{d_}/{a}</b>"
+                 f" · {len(mine)}세트</div><div style='margin-top:6px;display:flex;gap:4px'>{champs}</div>"
+                 if not mine.empty else "")
+        return (f"<div style='display:flex;align-items:center;gap:22px;padding:18px 22px;border-radius:14px;"
+                f"border:1px solid rgba(200,155,60,0.6);background:linear-gradient(135deg,rgba(200,155,60,0.18),"
+                f"rgba(200,155,60,0.04));{'margin:14px 0 18px' if big else ''}'>{img}"
+                f"<div><div style='font-size:0.85rem;font-weight:700;color:{GOLD};letter-spacing:0.05em'>"
+                f"🏅 {title}</div>"
+                f"<div style='font-size:{2.4 if big else 1.6}rem;font-weight:800;line-height:1.1;margin-top:4px'>"
+                f"{display_name(player)}</div>"
+                f"<div style='display:flex;align-items:center;gap:6px;margin-top:6px;opacity:0.85'>"
+                f"{logo(team, 22) if team else ''}<span>{team_label(team) if team else ''}</span></div>"
+                f"{stats}</div></div>")
+
     if isinstance(mvp, str) and mvp:
-        st.success(f"🏅 결승 MVP: **{display_name(mvp)}**")
-    mvps = sched["mvp"].dropna() if "mvp" in sched else pd.Series(dtype=str)
+        st.markdown(mvp_card(mvp, "결승 MVP"), unsafe_allow_html=True)
+    elif final_pogs:
+        # 세트마다 POG를 뽑던 시기: 결승에서 POG를 가장 많이 받은 선수를 크게, 세트별 POG는 아래에 작게
+        top_pog = pd.Series(final_pogs).value_counts()
+        st.markdown(mvp_card(top_pog.index[0], f"결승 최다 POG ({top_pog.iloc[0]}회)"), unsafe_allow_html=True)
+        st.markdown("<div style='margin-top:8px;font-size:0.9rem;opacity:0.85'>결승 세트별 POG: " + " · ".join(
+            f"{i}세트 <b>{display_name(p)}</b>" for i, p in enumerate(final_pogs, 1)) + "</div>",
+            unsafe_allow_html=True)
+    # 2024년까지(LCK)는 매치 MVP 대신 세트마다 POG를 뽑았다 → 세트 POG 기록이 있으면 POG 횟수로 센다
+    set_pogs = pd.Series([p for m in played["match_id"] for p in pogs.get(m, [])], dtype=str)
+    use_pog = not set_pogs.empty
+    mvps = set_pogs if use_pog else (sched["mvp"].dropna() if "mvp" in sched else pd.Series(dtype=str))
+    label = "POG 횟수" if use_pog else "MVP 횟수"
     if not mvps.empty:
         # 이 대회에서 뛴 팀 (MVP 이름은 대소문자가 다르게 적히기도 해서 소문자로도 찾는다)
         tp = load_players()
         tp = tp[tp["page"].isin(pages)].sort_values("datetime_kst")
         team_of = tp.groupby("player")["team"].last()
         team_of_lower = {k.lower(): v for k, v in team_of.items()}
-        top = mvps.value_counts().head(10).rename_axis("mvp").reset_index(name="MVP 횟수")
+        top = mvps.value_counts().head(10).rename_axis("mvp").reset_index(name=label)
         top["_team"] = top["mvp"].map(lambda m: team_of.get(m, team_of_lower.get(str(m).lower())))
         top["선수"] = top.apply(lambda r: player_with_team(r["mvp"], r["_team"]), axis=1)
         top["_logo"] = top["_team"].map(team_logo)
-        top.insert(0, "순위", top["MVP 횟수"].rank(method="min", ascending=False).astype(int))
-        st.markdown("**이 대회 MVP 횟수 순위** (매치마다 선정된 MVP 기준)")
-        show_table(top[["순위", "선수", "_logo", "MVP 횟수"]], icons={"선수": "_logo"})
+        top.insert(0, "순위", top[label].rank(method="min", ascending=False).astype(int))
+        st.markdown(f"**이 대회 {label} 순위** " + ("(세트마다 선정된 POG 기준)" if use_pog
+                                                   else "(매치마다 선정된 MVP 기준)"))
+        show_table(top[["순위", "선수", "_logo", label]], icons={"선수": "_logo"})
+        if set(played["match_id"]) & liquipedia_matches():
+            st.caption("이 대회의 POG 기록 일부는 [Liquipedia](https://liquipedia.net/leagueoflegends/) "
+                       "(CC BY-SA 3.0)에서 보충했습니다.")
     else:
-        st.caption("이 대회의 경기 MVP 기록이 없습니다.")
+        st.caption("이 대회는 Leaguepedia에 경기 MVP·세트 POG 기록이 없습니다.")
 
 # ------------------------------------------------------------------ 대회 기록
 with tab_stats:
@@ -324,9 +384,17 @@ with tab_matches:
         날짜=lambda d: d["datetime_kst"].dt.strftime("%m.%d %H:%M"),
         단계=lambda d: d["tab"].map(tab_ko),
         스코어=lambda d: d["team1_score"].astype(int).astype(str) + " : " + d["team2_score"].astype(int).astype(str),
-        MVP=lambda d: d["mvp"].map(lambda m: display_name(m) if isinstance(m, str) else "") if "mvp" in d else "")
+        MVP=lambda d: d.apply(lambda r: mvp_label(r.get("mvp"), r["match_id"]), axis=1))
     # 승리 팀은 스코어로 알 수 있으므로 따로 열을 두지 않고 이름을 굵게 표시한다
-    show_table(rows.rename(columns={"team1": "팀 1", "team2": "팀 2"})[["날짜", "단계", "팀 1", "스코어", "팀 2", "MVP"]],
-               strong=lambda r, c: rows.at[r.name, "winner"] == {"팀 1": 1, "팀 2": 2}.get(c),
-               max_height=440)
-    st.caption("굵게 표시된 팀이 승리 팀입니다.")
+    # 행을 누르면 경기 일정 페이지와 같은 경기 상세 화면을 창으로 띄운다
+    clicked = clickable_table(
+        rows.rename(columns={"team1": "팀 1", "team2": "팀 2"})[["날짜", "단계", "팀 1", "스코어", "팀 2", "MVP"]],
+        row_ids=rows["match_id"].tolist(), key=f"results_{key}_{stage}",
+        strong=lambda r, c: rows.at[r.name, "winner"] == {"팀 1": 1, "팀 2": 2}.get(c), max_height=440)
+    if clicked:
+        show_match_dialog(clicked)
+    lp_used = bool(set(rows["match_id"]) & liquipedia_matches())
+    st.caption("행을 누르면 세트별 픽·밴과 선수 기록을 볼 수 있습니다. 굵게 표시된 팀이 승리 팀입니다. MVP 칸에 이름이 여러 개면 세트별 POG(세트마다 선정, 2024년까지의 "
+               "LCK 등)를 세트 순서대로 적은 것입니다. 빈칸은 공개된 기록이 없는 경기입니다."
+               + (" 일부 POG 출처: [Liquipedia](https://liquipedia.net/leagueoflegends/) (CC BY-SA 3.0)."
+                  if lp_used else ""))

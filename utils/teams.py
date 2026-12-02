@@ -205,7 +205,9 @@ def player_photo(player: str, pages=(), year: int | None = None, team: str | Non
     imgs = load_player_images()
     mine = imgs[imgs["player"] == player] if not imgs.empty else imgs
     if mine.empty:                                     # Leaguepedia에 사진이 없으면 직접 받은 사진
-        return asset_uri(LOCAL_PHOTOS[player]) if player in LOCAL_PHOTOS else None
+        from utils.data_loader import player_canon
+        local = {player_canon().get(k, k): v for k, v in LOCAL_PHOTOS.items()}   # 옛 ID(Cry → Zet)도 찾기
+        return asset_uri(local[player]) if player in local else None
     for cond in [mine["page"].isin(list(pages)),
                  (mine["year"] == year) & (mine["team"] == team),
                  mine["year"] == year]:
@@ -354,7 +356,8 @@ def _img(src, size=20, round_=False) -> str:
 
 
 def table_html(df: pd.DataFrame, team_cols=TEAM_COLUMNS, fmt: dict | None = None, bars=(),
-               icons: dict | None = None, highlight=None, max_height: int | None = None, strong=None) -> str:
+               icons: dict | None = None, highlight=None, max_height: int | None = None, strong=None,
+               row_ids: list | None = None) -> str:
     """보기 전용 표를 HTML로 그린다: 팀 이름 열은 이름 왼쪽에 작은 로고를 붙인다.
 
     fmt: {열: 형식 문자열 또는 함수}, bars: 막대(0~1 비율)로 그릴 열,
@@ -398,16 +401,48 @@ def table_html(df: pd.DataFrame, team_cols=TEAM_COLUMNS, fmt: dict | None = None
 
     head = "".join(f"<th style='{pad};{align(c)};font-weight:600;font-size:0.8rem;opacity:0.7;"
                    f"border-bottom:1px solid {line}'>{_esc(c)}</th>" for c in cols)
-    body = ""
+    body, body_ids = "", []
     for _, row in df.iterrows():
         bg = f"background:{_GOLD_BG};" if highlight is not None and highlight(row) else ""
-        body += ("<tr style='" + bg + "'>" + "".join(
+        rid = f" data-id='{_esc(row_ids[len(body_ids)])}'" if row_ids is not None else ""
+        body_ids.append(1)
+        body += (f"<tr{rid} style='" + bg + "'>" + "".join(
             f"<td style='{pad};{align(c)};border-bottom:1px solid {line}'>{cell(c, row[c], row)}</td>"
             for c in cols) + "</tr>")
     scroll = f"max-height:{max_height}px;overflow-y:auto;" if max_height else ""
     return (f"<div style='{scroll}overflow-x:auto;border:1px solid {line};border-radius:10px;margin-bottom:12px'>"
             f"<table style='width:100%;border-collapse:collapse;font-size:0.875rem;margin:0'>"
             f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+
+
+_CLICK_TABLE = None
+
+
+def clickable_table(df: pd.DataFrame, row_ids: list, key: str, **kwargs):
+    """행을 누를 수 있는 표 (table_html과 같은 모양). 누른 행의 ID를 돌려준다 (누르지 않았으면 None).
+
+    st.components.v2 로 만든 작은 컴포넌트: 행(tr)을 누르면 data-id 값을 파이썬으로 보낸다.
+    """
+    global _CLICK_TABLE
+    if _CLICK_TABLE is None:
+        _CLICK_TABLE = st.components.v2.component(
+            "lck_clickable_table",
+            css="""
+            tr[data-id] { cursor: pointer; }
+            tr[data-id]:hover td { background: rgba(200,155,60,0.10); }
+            """,
+            js="""
+            export default function({ data, setTriggerValue, parentElement }) {
+                let box = parentElement.querySelector('.ct');
+                if (!box) { box = document.createElement('div'); box.className = 'ct'; parentElement.appendChild(box); }
+                box.innerHTML = data.html;
+                box.querySelectorAll('tr[data-id]').forEach(tr => {
+                    tr.onclick = () => setTriggerValue('clicked', tr.dataset.id);
+                });
+            }""")
+    result = _CLICK_TABLE(data={"html": table_html(df, row_ids=list(row_ids), **kwargs)}, key=key,
+                          on_clicked_change=lambda: None)
+    return getattr(result, "clicked", None)
 
 
 def show_table(df: pd.DataFrame, **kwargs) -> None:

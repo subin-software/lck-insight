@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from utils import champions as champ
-from utils.data_loader import has_data, load_player_info
+from utils.data_loader import has_data, load_player_info, nickname_ko
 from utils.tournaments import HONORS, finals_mvps, team_year_summary
 from utils.players import (ARCHETYPES, MIN_GAMES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE, metric_defs,
                            period_values, player_games, position_percentiles, position_table, role_percentiles,
@@ -57,12 +57,13 @@ _native = load_player_info()
 def _player_label(p: str) -> str:
     kr = _native.at[p, "native_name"] if not _native.empty and p in _native.index else None
     kr = f" ({kr})" if isinstance(kr, str) and kr else ""
-    return (f"{display_name(p)}{kr} · {ROLE_KO.get(idx.at[p, 'role'], idx.at[p, 'role'])} · "
+    nick = nickname_ko(p)                                  # 한글 닉네임으로도 검색되게 (예: 페이커)
+    return (f"{display_name(p)}{' · ' + nick if nick else ''}{kr} · {ROLE_KO.get(idx.at[p, 'role'], idx.at[p, 'role'])} · "
             f"{team_label(idx.at[p, 'team'])} ({idx.at[p, 'games']}경기)")
 
 
 player = c2.selectbox(
-    "선수 (영문·한글 이름으로 검색할 수 있습니다)", list(options.index), key="player_select",
+    "선수 (닉네임·한글 닉네임·본명으로 검색할 수 있습니다)", list(options.index), key="player_select",
     placeholder="선수를 선택하거나 이름을 입력하세요", format_func=_player_label)
 
 if player is None:
