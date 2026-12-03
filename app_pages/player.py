@@ -7,7 +7,7 @@ import streamlit as st
 
 from utils import champions as champ
 from utils.data_loader import has_data, load_player_info, nickname_ko
-from utils.tournaments import HONORS, finals_mvps, team_year_summary
+from utils.tournaments import HONORS, finals_mvps, season_mvps, team_year_summary
 from utils.players import (ARCHETYPES, MIN_GAMES, ROLE_METRICS, STYLE_FEATURES, UNAVAILABLE, metric_defs,
                            lane_matchups, period_values, player_games, position_percentiles, position_table, role_percentiles,
                            teammates, year_ranges,
@@ -163,8 +163,9 @@ with tab_career:
     wins = career[career["최종 순위"] == "우승"]
     seconds = career[career["최종 순위"] == "준우승"]
     finals_mvp = finals_mvps(player)
+    season_mvp = season_mvps(player)
     honors = HONORS.get(player, [])
-    if len(wins) or len(seconds) or finals_mvp or honors:
+    if len(wins) or len(seconds) or finals_mvp or season_mvp or honors:
         def honor_line(icon: str, title: str, items: list[str]) -> str:
             chips = "".join(f"<span style='display:inline-block;padding:2px 9px;margin:2px;border-radius:999px;"
                             f"border:1px solid rgba(128,128,128,0.25);font-size:0.8rem'>{x}</span>" for x in items)
@@ -180,11 +181,13 @@ with tab_career:
             lines += honor_line("🥈", f"준우승 {len(seconds)}회", [f"{r.연도} {r.대회}" for r in seconds.itertuples()])
         if finals_mvp:
             lines += honor_line("🏅", f"파이널 MVP {len(finals_mvp)}회", finals_mvp)
+        if season_mvp:
+            lines += honor_line("⭐", f"정규 시즌 MVP {len(season_mvp)}회", season_mvp)
         st.markdown("**수상 · 경력**")
         st.markdown(f"<div style='border:1px solid rgba(200,155,60,0.45);border-radius:10px;padding:8px 14px;"
                     f"background:rgba(200,155,60,0.06);margin-bottom:10px'>{lines}</div>", unsafe_allow_html=True)
         st.caption("우승·준우승은 LCK(스플릿)·LCK Cup·First Stand·MSI·EWC·Worlds 기준입니다. "
-                   "파이널 MVP는 Leaguepedia에 결승 MVP가 기록된 대회만 집계됩니다 (2025년 이전은 기록이 드뭄).")
+                   "파이널 MVP는 결승 MVP 기록(Leaguepedia + 직접 조사)이 있는 대회, 정규 시즌 MVP는 LCK 스플릿 기준입니다.")
 
     st.markdown("**시즌별 기록**")
     medal = {"우승": "🏆 ", "준우승": "🥈 ", "3위": "🥉 "}

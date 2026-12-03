@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -360,6 +361,31 @@ def fetch_tournament_results(pages) -> pd.DataFrame:
         else pd.DataFrame(columns=RESULT_FIELDS.values())
 
 
+SEASON_PAGE_SKIP = ("Playoff", "Qualif", "Road", "Play-In", "Finals", "Promotion", "Cup")
+
+
+def fetch_season_mvp(pages) -> pd.DataFrame:
+    """LCK 정규 시즌 MVP. Cargo 테이블이 없어 대회 페이지 위키 원문의 {{SeasonAward|mvp|...}}를 읽는다.
+
+    공동 수상(예: 2017 서머 Bdd·Kuro)은 한 줄씩 저장한다. LCK CUP·플레이오프 페이지는 정규 시즌 MVP가 없어 뺀다.
+    """
+    pages = [p for p in pages if not any(w in p for w in SEASON_PAGE_SKIP)]
+    rows = []
+    for names in batched(pages, 20):
+        data = _request({"action": "query", "prop": "revisions", "rvprop": "content", "rvslots": "main",
+                         "titles": "|".join(names), "format": "json"})
+        for pg in data["query"]["pages"].values():
+            text = pg.get("revisions", [{}])[0].get("slots", {}).get("main", {}).get("*", "")
+            for args in re.findall(r"\{\{SeasonAward\|mvp\|([^}]*)\}\}", text, flags=re.I):
+                kv = dict(a.split("=", 1) for a in args.split("|") if "=" in a)
+                if kv.get("player"):
+                    rows.append({"page": pg["title"], "player": kv["player"].strip(),
+                                 "team": kv.get("team", "").strip()})
+        time.sleep(2)
+    print(f"  정규 시즌 MVP: {len(rows)}명 ({len(pages)}개 시즌 페이지)", flush=True)
+    return pd.DataFrame(rows, columns=["page", "player", "team"])
+
+
 def image_url(file_name: str) -> str:
     """위키 파일 이름 → 실제 이미지 주소 (MD5 해시 폴더 규칙, API 호출 불필요)."""
     name = file_name.replace(" ", "_")
@@ -534,13 +560,19 @@ def main(full: bool = False) -> None:
     results = upsert(pd.DataFrame() if full else read("tournament_results"),
                      fetch_tournament_results(scoped["page"]), ["page", "team", "place"])
 
+    lck = tournaments[tournaments["scope"] == "LCK"]
+    if incremental:
+        lck = lck[pd.to_numeric(lck["year"], errors="coerce") >= datetime.now(KST).year - 1]
+    season_mvp = upsert(pd.DataFrame() if full else read("season_mvp"),
+                        fetch_season_mvp(lck["page"]), ["page", "player"])
+
     for name, df in [("tournaments", tournaments), ("games", games), ("players", players),
                      ("players_foreign", foreign), ("player_images", images),
                      ("schedule", schedule), ("game_mvp", game_mvp), ("rosters", rosters),
                      ("player_aliases", aliases),
                      ("teams", teams), ("team_redirects", redirects), ("team_renames", renames),
                      ("champions", champions), ("player_info", player_info),
-                     ("tournament_results", results)]:
+                     ("tournament_results", results), ("season_mvp", season_mvp)]:
         write(name, df)
         print(f"  저장: {name}.csv ({len(df)}행)", flush=True)
 
@@ -565,9 +597,10 @@ def collect_extras() -> None:
     aliases = fetch_player_aliases(names)
     tours = read("tournaments")
     results = fetch_tournament_results(tours.loc[tours["scope"].isin(["LCK", "INTL"]), "page"])
+    season_mvp = fetch_season_mvp(tours.loc[tours["scope"] == "LCK", "page"])
     for name, df in [("schedule", schedule), ("game_mvp", game_mvp), ("player_info", info),
                      ("player_aliases", aliases),
-                     ("tournament_results", results)]:
+                     ("tournament_results", results), ("season_mvp", season_mvp)]:
         write(name, df)
         print(f"  저장: {name}.csv ({len(df)}행)", flush=True)
 
@@ -577,7 +610,8 @@ if __name__ == "__main__":
     parser.add_argument("--full", action="store_true", help="처음부터 전체 다시 수집")
     parser.add_argument("--probe", action="store_true", help="필드 확인용으로 2행씩만 조회")
     parser.add_argument("--images", action="store_true", help="기존 선수 전체의 사진 목록만 수집")
-    parser.add_argument("--extras", action="store_true", help="경기 MVP·세트 POG·선수 프로필·대회 결과만 전체 수집")
+    parser.add_argument("--extras", action="store_true", help="경기 MVP·세트 POG·선수 프로필·대회 결과·정규 시즌 MVP만 전체 수집")
+    parser.add_argument("--season-mvp", action="store_true", help="LCK 정규 시즌 MVP만 전체 수집")
     args = parser.parse_args()
     try:
         if args.probe:
@@ -586,10 +620,13 @@ if __name__ == "__main__":
             collect_all_images()
         elif args.extras:
             collect_extras()
+        elif args.season_mvp:
+            tours = read("tournaments")
+            write("season_mvp", fetch_season_mvp(tours.loc[tours["scope"] == "LCK", "page"]))
         else:
             main(full=args.full)
     except Exception as exc:  # 실패해도 기존 CSV는 그대로 둔다
         print(f"[실패] {exc}", file=sys.stderr)
-        if not (args.probe or args.images or args.extras):
+        if not (args.probe or args.images or args.extras or args.season_mvp):
             append_update_log(0, f"수집 실패: {str(exc)[:80]}")
         sys.exit(1)

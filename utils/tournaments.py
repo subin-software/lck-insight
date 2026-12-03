@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from utils.data_loader import load_csv, load_schedule, load_tournaments
+from utils.data_loader import load_csv, load_schedule, load_season_mvp, load_tournaments
 
 INTL_ORDER = ["Worlds", "MSI", "First Stand", "EWC"]
 
@@ -222,3 +222,16 @@ def finals_mvps(player: str) -> list[str]:
         if s.iloc[-1]["mvp"] == player:
             out.append(ev.name)
     return out
+
+
+def event_season_mvps(pages) -> list[str]:
+    """대회(LCK 스플릿)의 정규 시즌 MVP. 공동 수상이면 여러 명."""
+    sm = load_season_mvp()
+    return list(dict.fromkeys(sm.loc[sm["page"].isin(list(pages)), "player"]))
+
+
+@st.cache_data
+def season_mvps(player: str) -> list[str]:
+    """그 선수가 LCK 정규 시즌 MVP를 받은 대회 목록 (예: '2024 LCK Spring')."""
+    return [ev.name for ev in events().sort_values("start").itertuples()
+            if ev.scope == "LCK" and player in event_season_mvps(ev.pages)]

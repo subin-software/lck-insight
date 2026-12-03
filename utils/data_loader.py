@@ -162,6 +162,24 @@ def load_game_mvp() -> pd.DataFrame:
 
 
 @st.cache_data
+def load_season_mvp() -> pd.DataFrame:
+    """LCK 정규 시즌 MVP (page, player). 수집분(collect.py) + 직접 입력분(data/season_mvp_manual.csv).
+
+    공동 수상이면 한 시즌에 여러 줄이다. 직접 입력분은 수집분에 그 시즌이 없을 때만 쓴다.
+    """
+    got = load_csv("season_mvp")
+    manual = load_csv("season_mvp_manual")
+    if not manual.empty:
+        manual = manual[~manual["page"].isin(set(got.get("page", [])))]
+    frames = [d[["page", "player"]] for d in (got, manual) if not d.empty]
+    if not frames:
+        return pd.DataFrame(columns=["page", "player"])
+    df = pd.concat(frames, ignore_index=True)
+    df["player"] = canon(df["player"])
+    return df
+
+
+@st.cache_data
 def match_pogs() -> dict:
     """매치 ID → 세트 순서대로의 POG 목록."""
     return load_game_mvp().groupby("match_id", sort=False)["pog"].apply(list).to_dict()

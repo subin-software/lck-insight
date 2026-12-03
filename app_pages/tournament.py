@@ -9,8 +9,8 @@ from utils.meta import champion_table
 from utils.teams import display_name, season_aliases, team_games, team_info
 from utils.match_view import render_match
 from utils.teams import ROLE_KO, clickable_table, player_photo, show_table, team_label, team_logo
-from utils.tournaments import (INTL_ORDER, cup_group_table, event_schedule, events, official_results,
-                               standings_from_series)
+from utils.tournaments import (INTL_ORDER, cup_group_table, event_schedule, event_season_mvps, events,
+                               official_results, standings_from_series)
 
 
 def player_with_team(player: str, team) -> str:
@@ -57,6 +57,41 @@ def tab_ko(tab: str) -> str:
     if tab in TAB_KO:
         return TAB_KO[tab]
     return str(tab).replace("Round ", "") + "라운드" if str(tab).startswith("Round ") else tab
+
+
+def hero_card(player: str, title: str, rows: pd.DataFrame, page, year, label: str, size: int = 150,
+              top_champs: bool = False) -> str:
+    """MVP를 주인공처럼 보여 주는 카드: 큰 사진 + 금색 테두리 + 그 기간 기록(KDA, 세트, 챔피언).
+
+    rows: 그 선수의 해당 기간 세트 기록, label: '결승' / '정규 시즌',
+    top_champs: True면 가장 많이 쓴 챔피언 5개, False면 세트 순서대로 쓴 챔피언.
+    """
+    team = rows["team"].iloc[-1] if not rows.empty else None
+    photo = player_photo(player, [page], int(year) if pd.notna(year) else None, team)
+    if not rows.empty:
+        k, d_, a = (int(rows[c].sum()) for c in ("kills", "deaths", "assists"))
+        picks = list(rows["champion"].value_counts().index[:5]) if top_champs else list(rows["champion"])
+        champs = " ".join(f"<img src='{champ.icon(c)}' title='{champ.name_ko(c)}' style='width:30px;height:30px;"
+                          f"border-radius:6px'>" for c in picks if champ.icon(c))
+        extra = f" · 승률 {rows['win'].mean():.0%}" if top_champs else ""
+        stats = (f"<div style='margin-top:8px;font-size:0.95rem'>{label} KDA <b>{k}/{d_}/{a}</b>"
+                 f" · {len(rows)}세트{extra}</div><div style='margin-top:6px;display:flex;gap:4px'>{champs}</div>")
+    else:
+        stats = ""
+    img = (f"<img src='{photo}' style='width:{size}px;height:{int(size * 1.2)}px;object-fit:cover;"
+           f"object-position:top;border-radius:12px;border:2px solid {GOLD}'>" if photo
+           else f"<div style='font-size:{size // 2}px'>👤</div>")
+    big = size >= 140
+    return (f"<div style='display:flex;align-items:center;gap:22px;padding:18px 22px;border-radius:14px;"
+            f"border:1px solid rgba(200,155,60,0.6);background:linear-gradient(135deg,rgba(200,155,60,0.18),"
+            f"rgba(200,155,60,0.04));margin:{'14px 0 18px' if big else '6px 0 12px'};{'' if big else 'min-height:222px;box-sizing:border-box'}'>{img}"
+            f"<div><div style='font-size:0.85rem;font-weight:700;color:{GOLD};letter-spacing:0.05em'>"
+            f"🏅 {title}</div>"
+            f"<div style='font-size:{2.4 if big else 1.9}rem;font-weight:800;line-height:1.1;margin-top:4px'>"
+            f"{display_name(player)}</div>"
+            f"<div style='display:flex;align-items:center;gap:6px;margin-top:6px;opacity:0.85'>"
+            f"{logo(team, 22) if team else ''}<span>{team_label(team) if team else ''}</span></div>"
+            f"{stats}</div></div>")
 
 
 # ------------------------------------------------------------------ 선택
@@ -137,6 +172,23 @@ elif is_lck:
 
 # ------------------------------------------------------------------ 최종 순위
 with tab_rank:
+    # LCK 스플릿: 첫 화면 맨 위에 정규 시즌 MVP와 결승 MVP를 나란히
+    if is_lck and not is_cup:
+        season_mvp = event_season_mvps(pages)
+        final_mvp = final.get("mvp") if isinstance(final.get("mvp"), str) and final.get("mvp") else None
+        if season_mvp or final_mvp:
+            lp_all = load_players()
+            lp_all = lp_all[lp_all["page"].isin(pages)].sort_values("datetime_kst")
+            reg = lp_all[lp_all["page"].isin(set(tours_stage.loc[tours_stage["stage"] == "regular", "page"]))]
+            final_rows = lp_all[lp_all["game_id"].isin(eg.loc[eg["match_id"] == final["match_id"], "game_id"])]
+            cards = [hero_card(p, "정규 시즌 MVP" if len(season_mvp) == 1 else "정규 시즌 공동 MVP",
+                               reg[reg["player"] == p], final["page"], final.get("year"), "정규 시즌", size=110,
+                               top_champs=True) for p in season_mvp]
+            if final_mvp:
+                cards.append(hero_card(final_mvp, "결승 MVP", final_rows[final_rows["player"] == final_mvp],
+                                       final["page"], final.get("year"), "결승", size=110))
+            for col, card in zip(st.columns(len(cards)), cards):
+                col.markdown(card, unsafe_allow_html=True)
     if is_cup and not cup_table.empty:
         cols = st.columns(2)
         for col, grp in zip(cols, ["승자 그룹", "패자 그룹"]):
@@ -279,31 +331,8 @@ with tab_final:
     fp = fp[fp["game_id"].isin(eg.loc[eg["match_id"] == final["match_id"], "game_id"])]
 
     def mvp_card(player: str, title: str, big: bool = True) -> str:
-        """결승 MVP를 주인공처럼: 큰 사진 + 금색 테두리 + 결승 기록."""
-        mine = fp[fp["player"] == player]
-        team = mine["team"].iloc[0] if not mine.empty else None
-        photo = player_photo(player, [final["page"]], int(final["year"]) if pd.notna(final.get("year")) else None,
-                             team)
-        k, d_, a = (int(mine[c].sum()) for c in ("kills", "deaths", "assists")) if not mine.empty else (0, 0, 0)
-        champs = " ".join(f"<img src='{champ.icon(c)}' title='{champ.name_ko(c)}' style='width:30px;height:30px;"
-                          f"border-radius:6px'>" for c in mine["champion"] if champ.icon(c))
-        size = 150 if big else 96
-        img = (f"<img src='{photo}' style='width:{size}px;height:{int(size * 1.2)}px;object-fit:cover;"
-               f"object-position:top;border-radius:12px;border:2px solid {GOLD}'>" if photo
-               else f"<div style='font-size:{size // 2}px'>👤</div>")
-        stats = (f"<div style='margin-top:8px;font-size:0.95rem'>결승 KDA <b>{k}/{d_}/{a}</b>"
-                 f" · {len(mine)}세트</div><div style='margin-top:6px;display:flex;gap:4px'>{champs}</div>"
-                 if not mine.empty else "")
-        return (f"<div style='display:flex;align-items:center;gap:22px;padding:18px 22px;border-radius:14px;"
-                f"border:1px solid rgba(200,155,60,0.6);background:linear-gradient(135deg,rgba(200,155,60,0.18),"
-                f"rgba(200,155,60,0.04));{'margin:14px 0 18px' if big else ''}'>{img}"
-                f"<div><div style='font-size:0.85rem;font-weight:700;color:{GOLD};letter-spacing:0.05em'>"
-                f"🏅 {title}</div>"
-                f"<div style='font-size:{2.4 if big else 1.6}rem;font-weight:800;line-height:1.1;margin-top:4px'>"
-                f"{display_name(player)}</div>"
-                f"<div style='display:flex;align-items:center;gap:6px;margin-top:6px;opacity:0.85'>"
-                f"{logo(team, 22) if team else ''}<span>{team_label(team) if team else ''}</span></div>"
-                f"{stats}</div></div>")
+        return hero_card(player, title, fp[fp["player"] == player], final["page"], final.get("year"), "결승",
+                         size=150 if big else 96)
 
     if isinstance(mvp, str) and mvp:
         st.markdown(mvp_card(mvp, "결승 MVP"), unsafe_allow_html=True)
