@@ -34,6 +34,7 @@ def mvp_label(mvp, match_id) -> str:
 pogs = match_pogs()
 GOLD, SILVER, BRONZE = "#C89B3C", "#9CA3AF", "#B45309"
 TAB_KO = {"Finals": "결승", "Semifinals": "준결승", "Quarterfinals": "8강"}
+NO_FINALS_MVP = {"2012 Worlds", "2013 Worlds"}     # 결승 MVP를 뽑지 않은 대회
 
 st.title("🏆 대회 정보")
 st.caption("대회를 고르면 최종 순위와 우승팀, 결승전과 MVP, 대회 기록 상위 선수, 많이 쓰인 챔피언, "
@@ -343,6 +344,8 @@ with tab_final:
         st.markdown("<div style='margin-top:8px;font-size:0.9rem;opacity:0.85'>결승 세트별 POG: " + " · ".join(
             f"{i}세트 <b>{display_name(p)}</b>" for i, p in enumerate(final_pogs, 1)) + "</div>",
             unsafe_allow_html=True)
+    elif event["name"] in NO_FINALS_MVP:
+        st.info("이 대회는 결승 MVP를 따로 선정하지 않았습니다.")
     # 매치 MVP와 세트 POG를 따로 센다. 둘 다 있는 대회는 합계로 순위를 매기고 두 숫자를 함께 보여 준다
     pog_s = pd.Series([p for m in played["match_id"] for p in pogs.get(m, [])], dtype=str)
     mvp_s = played["mvp"].dropna() if "mvp" in played else pd.Series(dtype=str)

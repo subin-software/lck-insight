@@ -31,6 +31,21 @@ def reload_changed_utils() -> None:
 
 reload_changed_utils()
 
+
+# 데이터도 같은 문제가 있다: st.cache_data는 함수 코드만 보고 캐시를 유지해서, 매일 자동 수집이나
+# 직접 입력(결승 MVP 등)으로 data/ 파일이 바뀌어도 서버를 재시작하기 전까지 옛 데이터를 보여준다.
+# data/ 파일의 수정 시각이 달라지면 데이터 캐시를 비워 다음 화면부터 새 파일을 읽게 한다.
+def clear_cache_if_data_changed() -> None:
+    import utils
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    sig = {f: os.path.getmtime(os.path.join(base, f)) for f in os.listdir(base)} if os.path.isdir(base) else {}
+    if getattr(utils, "_data_mtimes", None) != sig:     # 처음 실행 때도 비운다 (이전 코드가 남긴 캐시 정리)
+        st.cache_data.clear()
+    utils._data_mtimes = sig
+
+
+clear_cache_if_data_changed()
+
 st.set_page_config(
     page_title="LCK Insight",
     page_icon="🎮",
