@@ -6,7 +6,6 @@ LCL/2022 Season/Summer Season,LCL 2022 Summer,LoL Continental League,2022,Summer
 2027 Mid-Season Invitational,MSI 2027,Mid-Season Invitational,2027,,,,0,MSI,INTL
 2028 First Stand,First Stand 2028,First Stand,2028,,,,0,First Stand,INTL
 2027 First Stand: All In,First Stand: All In 2027,First Stand,2027,,,,0,First Stand,INTL
-LEC/2027 Season/Winter Playoffs,LEC 2027 Winter Playoffs,LoL EMEA Championship,2027,Winter,,,0,LEC,FOREIGN
 LEC/2027 Season/Summer Playoffs,LEC 2027 Summer Playoffs,LoL EMEA Championship,2027,Summer,,,0,LEC,FOREIGN
 LEC/2027 Season/Summer Season,LEC 2027 Summer,LoL EMEA Championship,2027,Summer,,,0,LEC,FOREIGN
 LEC/2027 Season/Spring Playoffs,LEC 2027 Spring Playoffs,LoL EMEA Championship,2027,Spring,,,0,LEC,FOREIGN
@@ -587,14 +586,14 @@ LEC/2026 Season/Versus Playoffs,LEC 2026 Versus Playoffs,LoL EMEA Championship,2
 LEC/2026 Season/Spring Season,LEC 2026 Spring,LoL EMEA Championship,2026,Spring,2026-03-28,2026-05-10,0,LEC,FOREIGN
 CBLOL/2026 Season/Split 1,CBLOL 2026 Split 1,Circuit Brazilian League of Legends,2026,Split 1,2026-03-28,2026-05-03,0,CBLOL,FOREIGN
 LCK/2026 Season/Rounds 1-2,LCK 2026 Rounds 1-2,LoL Champions Korea,2026,Rounds 1-2,2026-04-01,2026-05-31,0,LCK,LCK
-LCP/2026 Season/Split 2,LCP 2026 Split 2,League of Legends Championship Pacific,2026,Split 2,2026-04-04,2026-05-17,0,LCP,FOREIGN
 LPL/2026 Season/Split 2,LPL 2026 Split 2,Tencent LoL Pro League,2026,Split 2,2026-04-04,2026-05-17,0,LPL,FOREIGN
 LCS/2026 Season/Spring Season,LCS 2026 Spring,League of Legends Championship Series,2026,Spring,2026-04-04,2026-05-17,0,LCS,FOREIGN
+LCP/2026 Season/Split 2,LCP 2026 Split 2,League of Legends Championship Pacific,2026,Split 2,2026-04-04,2026-05-17,0,LCP,FOREIGN
 CBLOL/2026 Season/Split 1 Playoffs,CBLOL 2026 Split 1 Playoffs,Circuit Brazilian League of Legends,2026,Split 1,2026-05-09,2026-06-06,0,CBLOL,FOREIGN
 LEC/2026 Season/Spring Playoffs,LEC 2026 Spring Playoffs,LoL EMEA Championship,2026,Spring,2026-05-23,2026-06-07,0,LEC,FOREIGN
-LCP/2026 Season/Split 2 Playoffs,LCP 2026 Split 2 Playoffs,League of Legends Championship Pacific,2026,Split 2,2026-05-23,2026-06-07,0,LCP,FOREIGN
 LPL/2026 Season/Split 2 Playoffs,LPL 2026 Split 2 Playoffs,Tencent LoL Pro League,2026,Split 2,2026-05-23,2026-06-14,0,LPL,FOREIGN
 LCS/2026 Season/Spring Playoffs,LCS 2026 Spring Playoffs,League of Legends Championship Series,2026,Spring,2026-05-23,2026-06-14,0,LCS,FOREIGN
+LCP/2026 Season/Split 2 Playoffs,LCP 2026 Split 2 Playoffs,League of Legends Championship Pacific,2026,Split 2,2026-05-23,2026-06-07,0,LCP,FOREIGN
 LCK/2026 Season/Road to MSI,LCK 2026 Road to MSI,LoL Champions Korea,2026,Rounds 1-2,2026-06-06,2026-06-14,0,LCK,LCK
 2026 Mid-Season Invitational,MSI 2026,Mid-Season Invitational,2026,,2026-06-28,2026-07-12,0,MSI,INTL
 Esports World Cup 2026,Esports World Cup 2026,Esports World Cup,2026,,2026-07-15,2026-07-19,0,EWC,INTL
@@ -612,4 +611,6 @@ LEC/2026 Season/Summer Playoffs,LEC 2026 Summer Playoffs,LoL EMEA Championship,2
 LCS/2026 Season/Summer Playoffs,LCS 2026 Summer Playoffs,League of Legends Championship Series,2026,Summer,2026-09-12,2026-10-04,0,LCS,FOREIGN
 2026 Season World Championship/Play-In,Worlds 2026 Play-In,World Championship,2026,,2026-10-15,2026-10-18,1,Worlds,INTL
 2026 Season World Championship/Main Event,Worlds 2026 Main Event,World Championship,2026,,2026-10-23,2026-11-14,0,Worlds,INTL
-LEC/2027 Season/Winter Season,LEC 2027 Winter,LoL EMEA Championship,2027,Winter,2027-01-15,,0,LEC,FOREIGN
+LEC/2027 Season/Winter Season,LEC 2027 Winter,LoL EMEA Championship,2027,Winter,2027-01-15,2027-02-21,0,LEC,FOREIGN
+CBLOL/2027 Season/Cup,CBLOL Cup 2027,Circuit Brazilian League of Legends,2027,Cup,2027-01-23,,0,CBLOL,FOREIGN
+LEC/2027 Season/Winter Playoffs,LEC 2027 Winter Playoffs,LoL EMEA Championship,2027,Winter,2027-02-27,2027-03-14,0,LEC,FOREIGN
