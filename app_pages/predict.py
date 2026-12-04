@@ -6,16 +6,17 @@ import streamlit as st
 
 from utils import champions as champ
 from utils.data_loader import has_data, load_champions
-from utils.model import (FEATURES, TEST_FROM, champ_pool, contributions, current_roster, evaluate,
-                         final_model, importances, player_champ, predict, series_prob,
-                         signature_champs, team_state)
+from utils.model import (FEATURES, TEST_FROM, champ_pool, contributions, current_roster, era_roster,
+                         era_state, era_teams, era_years, evaluate, final_model, importances, player_champ,
+                         predict, predict_era, series_prob, signature_champs, team_state)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, team_games, team_info
 
 A_COLOR, B_COLOR = "#C89B3C", "#3B82F6"
 
 st.title("🔮 승부 예측")
 st.caption("두 팀을 고르면 머신러닝 모델이 한 세트를 이길 확률을 예측합니다. 양 팀 챔피언 조합을 넣으면 "
-           "조합까지 반영하고, 챔피언을 바꿨을 때 승률이 어떻게 달라지는지도 비교할 수 있습니다.")
+           "조합까지 반영하고, 챔피언을 바꿨을 때 승률이 어떻게 달라지는지도 비교할 수 있습니다. "
+           "**연도별 팀** 모드에서는 2017 SK Telecom T1 vs 2025 Gen.G처럼 서로 다른 시대의 팀도 맞붙여 볼 수 있습니다.")
 
 if not has_data():
     st.warning("아직 수집된 데이터가 없습니다.")
@@ -29,17 +30,10 @@ tab_predict, tab_perf, tab_how = st.tabs(["🔮 예측하기", "📊 모델 성�
 
 # ------------------------------------------------------------------ 예측하기
 with tab_predict:
-    tg = team_games()
-    last = tg["datetime_kst"].max()
-    show_all = st.toggle("과거 팀도 목록에 보이기", value=False,
-                         help="끄면 최근 1년 안에 경기한 팀만 보입니다.")
-    pool = tg if show_all else tg[tg["datetime_kst"] >= last - pd.Timedelta(days=365)]
-    teams = sorted(pool["team"].unique(), key=lambda t: -team_state(t)["elo"])
+    mode = st.segmented_control("대결 방식", ["현재 팀", "연도별 팀"], default="현재 팀",
+                                help="연도별 팀: 각 팀의 그해 마지막 경기 직후 실력으로 시대를 넘어 가상 대결")
+    era = mode == "연도별 팀"
     info = team_info()
-
-    def label(t: str) -> str:
-        region = info.at[t, "region"] if t in info.index else ""
-        return f"{t} · {region} · Elo {team_state(t)['elo']:.0f}"
 
     def logo_html(team, size=56):
         """선택한 팀 로고 (아직 안 골랐으면 빈 틀)."""
@@ -49,34 +43,79 @@ with tab_predict:
         return (f"<div style='height:{size + 18}px;display:flex;align-items:flex-end;justify-content:center'>"
                 f"{inner}</div>")
 
-    l1, c1, c2, c3, l3 = st.columns([1, 4, 2, 4, 1], vertical_alignment="bottom")
-    team_a = c1.selectbox("A팀", teams, index=None, placeholder="A팀을 선택하세요", format_func=label)
-    side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False)
-    team_b = c3.selectbox("B팀", [t for t in teams if t != team_a], index=None,
-                          placeholder="B팀을 선택하세요", format_func=label)
+    def region(t: str) -> str:
+        return info.at[t, "region"] if t in info.index else ""
+
+    year_a = year_b = None
+    if era:
+        years = era_years()
+        l1, c1, c2, c3, l3 = st.columns([1, 4, 2, 4, 1], vertical_alignment="bottom")
+        year_a = c1.selectbox("A팀 연도", years, index=None, placeholder="연도를 선택하세요")
+        year_b = c3.selectbox("B팀 연도", years, index=None, placeholder="연도를 선택하세요")
+        opts_a = era_teams(year_a) if year_a else pd.DataFrame(columns=["team", "elo"])
+        opts_b = era_teams(year_b) if year_b else pd.DataFrame(columns=["team", "elo"])
+        elo_a, elo_b = dict(zip(opts_a["team"], opts_a["elo"])), dict(zip(opts_b["team"], opts_b["elo"]))
+        team_a = c1.selectbox("A팀", list(opts_a["team"]), index=None, placeholder="A팀을 선택하세요",
+                              format_func=lambda t: f"{t} · {region(t)} · Elo {elo_a[t]:.0f}",
+                              disabled=year_a is None)
+        side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False)
+        team_b = c3.selectbox("B팀", [t for t in opts_b["team"] if not (t == team_a and year_b == year_a)],
+                              index=None, placeholder="B팀을 선택하세요",
+                              format_func=lambda t: f"{t} · {region(t)} · Elo {elo_b[t]:.0f}",
+                              disabled=year_b is None)
+        st.caption("Elo·최근 흐름은 각 팀의 **그해 마지막 경기 직후** 값이고, 챔피언·선수 숙련도는 그 팀이 뛰던 시대의 "
+                   "기록으로 계산합니다. 서로 다른 시대의 팀은 맞붙은 적이 없어 상대 전적은 반반으로 둡니다.")
+    else:
+        tg = team_games()
+        last = tg["datetime_kst"].max()
+        show_all = st.toggle("과거 팀도 목록에 보이기", value=False,
+                             help="끄면 최근 1년 안에 경기한 팀만 보입니다.")
+        pool = tg if show_all else tg[tg["datetime_kst"] >= last - pd.Timedelta(days=365)]
+        teams = sorted(pool["team"].unique(), key=lambda t: -team_state(t)["elo"])
+
+        def label(t: str) -> str:
+            return f"{t} · {region(t)} · Elo {team_state(t)['elo']:.0f}"
+
+        l1, c1, c2, c3, l3 = st.columns([1, 4, 2, 4, 1], vertical_alignment="bottom")
+        team_a = c1.selectbox("A팀", teams, index=None, placeholder="A팀을 선택하세요", format_func=label)
+        side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False)
+        team_b = c3.selectbox("B팀", [t for t in teams if t != team_a], index=None,
+                              placeholder="B팀을 선택하세요", format_func=label)
     l1.markdown(logo_html(team_a), unsafe_allow_html=True)
     l3.markdown(logo_html(team_b), unsafe_allow_html=True)
+
+    # 화면에 보일 팀 이름 (연도별 팀이면 연도를 앞에 붙인다)
+    name_a = f"{year_a} {team_a}" if era and team_a else team_a
+    name_b = f"{year_b} {team_b}" if era and team_b else team_b
+
+    def run_predict(a_blue, lineup_a, lineup_b):
+        if era:
+            return predict_era((team_a, year_a), (team_b, year_b), a_blue, lineup_a, lineup_b)
+        return predict(team_a, team_b, a_blue, lineup_a, lineup_b)
+
+    def state(team, year):
+        return era_state(team, year) if era else team_state(team)
 
     champs = load_champions().sort_values("name_ko")
     champ_options = list(champs["champion"])
     champ_label = dict(zip(champs["champion"], champs["name_ko"]))
 
-    def pick_lineup(col, team: str, roster: dict, key: str, taken: set) -> list[tuple[str, str]]:
+    def pick_lineup(col, team: str, roster: dict, key: str, taken: set, year=None) -> list[tuple[str, str]]:
         """포지션별 챔피언 선택. 선수가 최근 많이 쓴 챔피언을 ★로 목록 위에 보여준다."""
         lineup = []
         for role in ROLE_ORDER:
             player = roster.get(role)
-            sig = [c for c, _, _ in signature_champs(player, 6)] if player else []
+            sig = [c for c, _, _ in signature_champs(player, 6, year)] if player else []
             opts = sig + [c for c in champ_options if c not in sig]
 
             def fmt(c, s=frozenset(sig), pl=player):
                 if c in s:
-                    return f"★ {champ_label.get(c, c)} ({player_champ(pl, c)['games']:.0f}판)"
+                    return f"★ {champ_label.get(c, c)} ({player_champ(pl, c, year)['games']:.0f}판)"
                 return champ_label.get(c, c)
 
             choice = col.selectbox(f"{ROLE_KO[role]} · {display_name(player) if player else '?'}",
                                    [c for c in opts if c not in taken], index=None,
-                                   placeholder="챔피언 (선택)", format_func=fmt, key=f"{key}_{team}_{role}")
+                                   placeholder="챔피언 (선택)", format_func=fmt, key=f"{key}_{year}_{team}_{role}")
             if choice:
                 lineup.append((player, choice))
                 taken.add(choice)
@@ -88,23 +127,26 @@ with tab_predict:
             return
 
         with st.expander("🧩 포지션별 챔피언 넣기 (선택)", expanded=False):
-            st.caption("각 팀의 **가장 최근 경기 출전 선수** 기준입니다. ★는 그 선수가 최근 많이 쓴 챔피언이고, "
-                       "괄호 안은 시간 가중 경기 수입니다. 비워 둔 포지션은 '보통 선수' 값으로 계산됩니다.")
+            st.caption(("각 팀의 **그해 주전 선수**(가장 많은 세트에 나온 선수) 기준이고, ★는 그해 말까지 그 선수가 많이 쓴 챔피언입니다. "
+                        if era else "각 팀의 **가장 최근 경기 출전 선수** 기준입니다. ★는 그 선수가 최근 많이 쓴 챔피언이고, ")
+                       + "괄호 안은 시간 가중 경기 수입니다. 비워 둔 포지션은 '보통 선수' 값으로 계산됩니다.")
             d1, d2 = st.columns(2)
-            d1.markdown(f"**{team_a}**")
-            d2.markdown(f"**{team_b}**")
+            d1.markdown(f"**{name_a}**")
+            d2.markdown(f"**{name_b}**")
             taken: set = set()
-            lineup_a = pick_lineup(d1, team_a, current_roster(team_a), "la", taken)
-            lineup_b = pick_lineup(d2, team_b, current_roster(team_b), "lb", taken)
+            roster_a = era_roster(team_a, year_a) if era else current_roster(team_a)
+            roster_b = era_roster(team_b, year_b) if era else current_roster(team_b)
+            lineup_a = pick_lineup(d1, team_a, roster_a, "la", taken, year_a)
+            lineup_b = pick_lineup(d2, team_b, roster_b, "lb", taken, year_b)
 
         a_blue = side == "블루"
-        p, feats = predict(team_a, team_b, a_blue, lineup_a, lineup_b)
+        p, feats = run_predict(a_blue, lineup_a, lineup_b)
 
         fig = go.Figure()
-        fig.add_bar(y=[""], x=[p], orientation="h", marker_color=A_COLOR, name=team_a,
-                    text=f"{team_a} {p:.0%}", textposition="inside", insidetextanchor="start")
-        fig.add_bar(y=[""], x=[1 - p], orientation="h", marker_color=B_COLOR, name=team_b,
-                    text=f"{1 - p:.0%} {team_b}", textposition="inside", insidetextanchor="end")
+        fig.add_bar(y=[""], x=[p], orientation="h", marker_color=A_COLOR, name=name_a,
+                    text=f"{name_a} {p:.0%}", textposition="inside", insidetextanchor="start")
+        fig.add_bar(y=[""], x=[1 - p], orientation="h", marker_color=B_COLOR, name=name_b,
+                    text=f"{1 - p:.0%} {name_b}", textposition="inside", insidetextanchor="end")
         fig.update_layout(barmode="stack", height=110, showlegend=False, margin=dict(t=5, b=5, l=5, r=5),
                           xaxis=dict(visible=False, range=[0, 1]), yaxis=dict(visible=False),
                           font=dict(size=16, color="white"))
@@ -114,7 +156,7 @@ with tab_predict:
         b3.markdown(logo_html(team_b, 44), unsafe_allow_html=True)
 
         m = st.columns(3)
-        m[0].metric(f"{team_a} 세트 승리 확률", f"{p:.1%}", border=True)
+        m[0].metric(f"{name_a} 세트 승리 확률", f"{p:.1%}", border=True)
         m[1].metric("3판 2선승(Bo3) 승리 확률", f"{series_prob(p, 3):.1%}", border=True)
         m[2].metric("5판 3선승(Bo5) 승리 확률", f"{series_prob(p, 5):.1%}", border=True)
         st.caption("시리즈 확률은 세트마다 같은 확률로 이긴다고 가정해 계산한 값입니다.")
@@ -126,28 +168,28 @@ with tab_predict:
             if contrib is not None:
                 cdf = contrib.reset_index()
                 cdf.columns = ["요인", "기여도"]
-                cdf["유리한 팀"] = cdf["기여도"].map(lambda v: team_a if v >= 0 else team_b)
+                cdf["유리한 팀"] = cdf["기여도"].map(lambda v: name_a if v >= 0 else name_b)
                 fig = px.bar(cdf, x="기여도", y="요인", orientation="h", color="유리한 팀",
-                             color_discrete_map={team_a: A_COLOR, team_b: B_COLOR})
+                             color_discrete_map={name_a: A_COLOR, name_b: B_COLOR})
                 fig.update_layout(height=320, margin=dict(t=10, b=10), legend_title=None, yaxis_title=None,
                                   xaxis_title="기여도 (로그 오즈)")
                 st.plotly_chart(fig, width="stretch")
         with right:
-            sa, sb = team_state(team_a), team_state(team_b)
+            sa, sb = state(team_a, year_a), state(team_b, year_b)
             rows = [("Elo 레이팅", f"{sa['elo']:.0f}", f"{sb['elo']:.0f}"),
                     ("최근 10세트 승률", f"{sa['form']:.0%}", f"{sb['form']:.0%}"),
-                    ("상대 전적 (최근 20세트)", f"{feats['h2h']:.0%}", f"{1 - feats['h2h']:.0%}"),
+                    ("상대 전적 (최근 20세트)", "-" if era else f"{feats['h2h']:.0%}", "-" if era else f"{1 - feats['h2h']:.0%}"),
                     ("진영", side, "레드" if a_blue else "블루")]
 
             def avg_mastery(lineup):
                 if not lineup:
                     return "-"
-                return f"{sum(player_champ(pl, c)['mastery'] for pl, c in lineup) / len(lineup):.0%}"
+                return f"{sum(player_champ(pl, c, year_a if lineup is lineup_a else year_b)['mastery'] for pl, c in lineup) / len(lineup):.0%}"
 
             if lineup_a or lineup_b:
                 rows.append(("입력한 챔피언 숙련도 평균", avg_mastery(lineup_a), avg_mastery(lineup_b)))
             st.markdown("**입력된 특성 값**")
-            st.dataframe(pd.DataFrame(rows, columns=["항목", team_a, team_b]), hide_index=True, width="stretch")
+            st.dataframe(pd.DataFrame(rows, columns=["항목", name_a, name_b]), hide_index=True, width="stretch")
 
         # ---------------------------------------------------- 조합 비교
         st.markdown("#### 🔄 챔피언을 바꾸면?")
@@ -160,12 +202,12 @@ with tab_predict:
                                                   f"{champ_label.get(lineup_a[i][1], lineup_a[i][1])}")
         player = lineup_a[slot][0]
         used = {c for _, c in lineup_a} | {c for _, c in lineup_b}
-        candidates = sorted((set(champ_pool()) | {c for c, _, _ in signature_champs(player, 15)}) - used)
+        candidates = sorted((set(champ_pool(year=year_a)) | {c for c, _, _ in signature_champs(player, 15, year_a)}) - used)
         rows = []
         for c in candidates:
             new = [(pl, c) if i == slot else (pl, ch) for i, (pl, ch) in enumerate(lineup_a)]
-            q, _ = predict(team_a, team_b, a_blue, new, lineup_b)
-            pc = player_champ(player, c)
+            q, _ = run_predict(a_blue, new, lineup_b)
+            pc = player_champ(player, c, year_a)
             rows.append({"아이콘": champ.icon(c), "챔피언": champ_label.get(c, c), "예상 승률": q,
                          "변화": (q - p) * 100, "선수 경험": pc["games"], "선수 숙련도": pc["mastery"]})
         alt = pd.DataFrame(rows).sort_values("예상 승률", ascending=False)
@@ -248,6 +290,11 @@ with tab_how:
 
 **4. 예측** — 선택한 두 팀의 현재 상태(마지막 경기 기준)로 특성을 만들어 확률을 계산합니다.
 A/B 순서를 바꿔도 결과가 정확히 반대가 되도록 양쪽 시점의 예측을 평균합니다.
+
+**연도별 팀(가상 대결)** — 경기를 시간 순으로 훑을 때 각 팀의 **그해 마지막 경기 직후** Elo·최근 흐름과,
+그해 말까지의 챔피언·선수-챔피언 기록을 연도별로 저장해 둡니다. 두 팀을 각자 자기 시대의 상태로 맞붙이며,
+Elo는 매년 Worlds·MSI 같은 국제전으로 리그 사이가 이어져 있어 시대가 달라도 대략 비교할 수 있습니다.
+다만 메타와 선수 수준 자체가 시대마다 다르므로 재미로 보는 가상 대결입니다.
 
 **한계** — 선수 교체, 패치 변화, 경기 당일 컨디션은 반영하지 못합니다. 이름이 바뀐 팀은 하나의 팀으로 이어서 계산하지만,
 로스터가 크게 바뀌어도 레이팅은 이어집니다.

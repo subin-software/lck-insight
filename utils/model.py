@@ -66,6 +66,25 @@ class History:
         self.champ = {}       # 챔피언 → [가중 승수, 가중 경기수, 마지막 시각]
         self.pc = {}          # (선수, 챔피언) → [가중 승수, 가중 경기수, 마지막 시각]
         self.last_time = None
+        # 연도별 상태 (시대를 넘는 가상 대결용)
+        self.year_snaps = {}  # 연도 → {"champ": ..., "pc": ..., "time": 그해 마지막 경기 시각}
+        self.team_snaps = {}  # (팀 키, 연도) → {"elo", "form", "games", "name", "time"} (그해 마지막 경기 직후)
+
+    def snapshot_year(self, year):
+        """그해 마지막 경기까지 반영된 챔피언·선수-챔피언 기록을 저장한다 (값은 튜플이라 얕은 복사로 충분)."""
+        self.year_snaps[year] = {"champ": dict(self.champ), "pc": dict(self.pc), "time": self.last_time}
+
+    def snapshot_team(self, key, name, year, now):
+        r = self.recent[key]
+        self.team_snaps[(key, year)] = {"elo": self.elo[key], "form": sum(r) / len(r) if r else 0.5,
+                                       "games": len(r), "name": name, "time": now}
+
+    def era_view(self, year) -> "History":
+        """그해 말 시점의 챔피언·선수 기록만 가진 History (숙련도·챔피언 승률 계산용)."""
+        snap = self.year_snaps[year]
+        view = History()
+        view.champ, view.pc, view.last_time, view.typical = snap["champ"], snap["pc"], snap["time"], self.typical
+        return view
 
     # ---- 조회 ------------------------------------------------------
     def rating(self, key, year=None):
@@ -198,8 +217,12 @@ def build_dataset() -> tuple[pd.DataFrame, History]:
 
     hist = History()
     rows, typical_log = [], []
+    prev_year = None
     for r in g.itertuples():
         now, year = r.datetime_kst, int(r.year)
+        if prev_year is not None and year != prev_year:
+            hist.snapshot_year(prev_year)
+        prev_year = year
         while fi < len(foreign) and foreign[fi][0] < now:
             t, pl, ch, won = foreign[fi]
             hist.update_players([(pl, ch)], bool(won), t)
@@ -215,8 +238,12 @@ def build_dataset() -> tuple[pd.DataFrame, History]:
                      team1=r.team1, team2=r.team2, y=int(a_won))
             rows.append(f)
         hist.update(a, b, a_won, la, lb, now, year)
+        hist.snapshot_team(a, r.team1, year, now)
+        hist.snapshot_team(b, r.team2, year, now)
         if year >= START_YEAR:
             typical_log.append((hist.mastery_raw, hist.comfort_raw))
+    if prev_year is not None:
+        hist.snapshot_year(prev_year)
     data = pd.DataFrame(rows)
     # '보통 선수' 값 = 최근 1,000경기 실제 출전 선수들의 경기 직전 숙련도·경험 평균
     recent = np.array(typical_log[-1000:])
@@ -297,6 +324,70 @@ def predict(team_a: str, team_b: str, a_blue: bool = True, a_lineup=(), b_lineup
     return float((pa + 1 - pb) / 2), f
 
 
+def era_features(a: tuple[str, int], b: tuple[str, int], a_blue: bool, a_lineup, b_lineup) -> dict:
+    """연도별 팀끼리의 특성. a, b = (팀 이름, 연도).
+
+    - Elo·최근 흐름: 각 팀의 그해 마지막 경기 직후 값 (국제전으로 리그 간 실력이 이어진 레이팅)
+    - 챔피언·선수 숙련도: 각 팀은 '자기 시대'의 챔피언 메타와 선수 기록으로 계산
+    - 상대 전적: 서로 다른 시대의 팀은 맞붙은 적이 없으므로 0.5
+    """
+    _, _, hist = final_model()
+    (ta, ya), (tb, yb) = a, b
+    sa, sb = hist.team_snaps[(team_key(ta), ya)], hist.team_snaps[(team_key(tb), yb)]
+    va, vb = hist.era_view(ya), hist.era_view(yb)
+    ma, ca = va.lineup_scores(list(a_lineup), va.last_time)
+    mb, cb = vb.lineup_scores(list(b_lineup), vb.last_time)
+    return {
+        "elo_diff": sa["elo"] - sb["elo"],
+        "form_diff": sa["form"] - sb["form"],
+        "blue_side": 1.0 if a_blue else 0.0,
+        "champ_diff": va.comp_rate([c for _, c in a_lineup], va.last_time)
+                      - vb.comp_rate([c for _, c in b_lineup], vb.last_time),
+        "h2h": 0.5,
+        "mastery_diff": ma - mb,
+        "comfort_diff": ca - cb,
+    }
+
+
+def predict_era(a: tuple[str, int], b: tuple[str, int], a_blue: bool = True, a_lineup=(), b_lineup=()):
+    """연도별 팀끼리 가상 대결: A팀이 한 세트를 이길 확률과 특성 값."""
+    model, _, _ = final_model()
+    f = era_features(a, b, a_blue, a_lineup, b_lineup)
+    g = era_features(b, a, not a_blue, b_lineup, a_lineup)
+    pa = model.predict_proba(pd.DataFrame([f])[list(FEATURES)])[0, 1]
+    pb = model.predict_proba(pd.DataFrame([g])[list(FEATURES)])[0, 1]
+    return float((pa + 1 - pb) / 2), f
+
+
+def era_teams(year: int) -> pd.DataFrame:
+    """그해 LCK·국제전에 나온 팀과 연말 상태 (Elo 높은 순). 열: team(그해 이름), key, elo, form, games."""
+    _, _, hist = final_model()
+    rows = [{"team": v["name"], "key": k, "elo": v["elo"], "form": v["form"], "games": v["games"]}
+            for (k, y), v in hist.team_snaps.items() if y == year]
+    return pd.DataFrame(rows).sort_values("elo", ascending=False).reset_index(drop=True)
+
+
+def era_years() -> list[int]:
+    _, _, hist = final_model()
+    return sorted({y for _, y in hist.team_snaps if y >= START_YEAR}, reverse=True)
+
+
+def era_state(team: str, year: int) -> dict:
+    _, _, hist = final_model()
+    return hist.team_snaps[(team_key(team), year)]
+
+
+def era_roster(team: str, year: int) -> dict[str, str]:
+    """그해 그 팀의 포지션별 주전 (가장 많은 세트에 나온 선수)."""
+    p = load_players()
+    names = lineage_groups().get(team, [team])
+    mine = p[p["team"].isin(names) & (p["datetime_kst"].dt.year == year)]
+    if mine.empty:
+        return {}
+    top = mine.groupby(["role", "player"]).size().reset_index(name="n").sort_values("n", ascending=False)
+    return dict(top.drop_duplicates("role")[["role", "player"]].to_numpy())
+
+
 def contributions(f: dict) -> pd.Series | None:
     """로지스틱 회귀일 때 특성별 기여도(표준화 값 × 계수, 로그 오즈 단위)."""
     model, best, _ = final_model()
@@ -340,16 +431,21 @@ def current_roster(team: str) -> dict[str, str]:
     return dict(zip(last["role"], last["player"]))
 
 
-def player_champ(player: str, champ: str) -> dict:
-    """선수의 그 챔피언 숙련도(보정 승률)와 가중 경기 수."""
+def _view(year):
     _, _, hist = final_model()
+    return hist if year is None else hist.era_view(year)
+
+
+def player_champ(player: str, champ: str, year: int | None = None) -> dict:
+    """선수의 그 챔피언 숙련도(보정 승률)와 가중 경기 수. year를 주면 그해 말 기준."""
+    hist = _view(year)
     w, n = hist._pc(player, champ, hist.last_time)
     return {"mastery": hist.mastery(player, champ, hist.last_time), "games": n}
 
 
-def signature_champs(player: str, top: int = 5) -> list[tuple[str, float, float]]:
-    """선수가 최근(가중치 반영) 많이 쓴 챔피언 [(챔피언, 경기 수, 숙련도), ...]."""
-    _, _, hist = final_model()
+def signature_champs(player: str, top: int = 5, year: int | None = None) -> list[tuple[str, float, float]]:
+    """선수가 최근(가중치 반영) 많이 쓴 챔피언 [(챔피언, 경기 수, 숙련도), ...]. year를 주면 그해 말 기준."""
+    hist = _view(year)
     now = hist.last_time
     out = [(c, hist._pc(p, c, now)[1], hist.mastery(p, c, now)) for (p, c) in hist.pc if p == player]
     return sorted(out, key=lambda x: -x[1])[:top]
@@ -360,9 +456,9 @@ def champ_rate(name: str) -> float:
     return hist.champ_rate(name, hist.last_time)
 
 
-def champ_pool(min_weight: float = 5.0) -> list[str]:
-    """최근 경기(가중치 반영)에서 충분히 쓰인 챔피언 목록 — 조합 비교 후보."""
-    _, _, hist = final_model()
+def champ_pool(min_weight: float = 5.0, year: int | None = None) -> list[str]:
+    """최근 경기(가중치 반영)에서 충분히 쓰인 챔피언 목록 — 조합 비교 후보. year를 주면 그해 말 기준."""
+    hist = _view(year)
     out = []
     for name, (_, n, t) in hist.champ.items():
         if n * 0.5 ** ((hist.last_time - t).days / CHAMP_HALF_LIFE_DAYS) >= min_weight:
