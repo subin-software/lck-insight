@@ -9,6 +9,8 @@ from utils.data_loader import has_data, load_champions
 from utils.model import (FEATURES, TEST_FROM, champ_pool, contributions, current_roster, era_roster,
                          era_state, era_teams, era_years, evaluate, final_model, importances, player_champ,
                          predict, predict_era, series_prob, signature_champs, team_state)
+from utils.draft import (DRAFT_ORDER, ROLES, Side, auto_role, board, champion_grid, era_champs, main_roles,
+                         projected, recommend, references, timeline)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, team_games, team_info
 
 A_COLOR, B_COLOR = "#C89B3C", "#3B82F6"
@@ -26,49 +28,53 @@ with st.spinner("모델을 준비하는 중입니다 (처음 한 번만 걸립�
     _, best_name, _ = final_model()
     report = evaluate()
 
-tab_predict, tab_perf, tab_how = st.tabs(["🔮 예측하기", "📊 모델 성능", "ℹ️ 예측 방법"])
+tab_predict, tab_draft, tab_perf, tab_how = st.tabs(["🔮 예측하기", "🎯 밴픽 시뮬레이터", "📊 모델 성능",
+                                                     "ℹ️ 예측 방법"])
 
-# ------------------------------------------------------------------ 예측하기
-with tab_predict:
-    mode = st.segmented_control("대결 방식", ["현재 팀", "연도별 팀"], default="현재 팀",
+info = team_info()
+
+
+def logo_html(team, size=56):
+    """선택한 팀 로고 (아직 안 골랐으면 빈 틀)."""
+    url = info.at[team, "logo"] if team and team in info.index else None
+    inner = (f"<img src='{url}' style='width:{size}px;height:{size}px;object-fit:contain'>" if url
+             else f"<span style='font-size:{size // 2}px;opacity:0.3'>🛡️</span>")
+    return (f"<div style='height:{size + 18}px;display:flex;align-items:flex-end;justify-content:center'>"
+            f"{inner}</div>")
+
+
+def region(t: str) -> str:
+    return info.at[t, "region"] if t in info.index else ""
+
+
+def choose_teams(k: str) -> dict:
+    """대결 방식(현재 팀 / 연도별 팀)과 두 팀·진영 선택. 예측하기와 밴픽 시뮬레이터가 함께 쓴다 (k: 위젯 키 앞부분)."""
+    mode = st.segmented_control("대결 방식", ["현재 팀", "연도별 팀"], default="현재 팀", key=f"{k}_mode",
                                 help="연도별 팀: 각 팀의 그해 마지막 경기 직후 실력으로 시대를 넘어 가상 대결")
     era = mode == "연도별 팀"
-    info = team_info()
-
-    def logo_html(team, size=56):
-        """선택한 팀 로고 (아직 안 골랐으면 빈 틀)."""
-        url = info.at[team, "logo"] if team and team in info.index else None
-        inner = (f"<img src='{url}' style='width:{size}px;height:{size}px;object-fit:contain'>" if url
-                 else f"<span style='font-size:{size // 2}px;opacity:0.3'>🛡️</span>")
-        return (f"<div style='height:{size + 18}px;display:flex;align-items:flex-end;justify-content:center'>"
-                f"{inner}</div>")
-
-    def region(t: str) -> str:
-        return info.at[t, "region"] if t in info.index else ""
-
     year_a = year_b = None
     if era:
         years = era_years()
         l1, c1, c2, c3, l3 = st.columns([1, 4, 2, 4, 1], vertical_alignment="bottom")
-        year_a = c1.selectbox("A팀 연도", years, index=None, placeholder="연도를 선택하세요")
-        year_b = c3.selectbox("B팀 연도", years, index=None, placeholder="연도를 선택하세요")
+        year_a = c1.selectbox("A팀 연도", years, index=None, placeholder="연도를 선택하세요", key=f"{k}_ya")
+        year_b = c3.selectbox("B팀 연도", years, index=None, placeholder="연도를 선택하세요", key=f"{k}_yb")
         opts_a = era_teams(year_a) if year_a else pd.DataFrame(columns=["team", "elo"])
         opts_b = era_teams(year_b) if year_b else pd.DataFrame(columns=["team", "elo"])
         elo_a, elo_b = dict(zip(opts_a["team"], opts_a["elo"])), dict(zip(opts_b["team"], opts_b["elo"]))
         team_a = c1.selectbox("A팀", list(opts_a["team"]), index=None, placeholder="A팀을 선택하세요",
                               format_func=lambda t: f"{t} · {region(t)} · Elo {elo_a[t]:.0f}",
-                              disabled=year_a is None)
-        side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False)
+                              disabled=year_a is None, key=f"{k}_ta")
+        side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False, key=f"{k}_side")
         team_b = c3.selectbox("B팀", [t for t in opts_b["team"] if not (t == team_a and year_b == year_a)],
                               index=None, placeholder="B팀을 선택하세요",
                               format_func=lambda t: f"{t} · {region(t)} · Elo {elo_b[t]:.0f}",
-                              disabled=year_b is None)
+                              disabled=year_b is None, key=f"{k}_tb")
         st.caption("Elo·최근 흐름은 각 팀의 **그해 마지막 경기 직후** 값이고, 챔피언·선수 숙련도는 그 팀이 뛰던 시대의 "
                    "기록으로 계산합니다. 서로 다른 시대의 팀은 맞붙은 적이 없어 상대 전적은 반반으로 둡니다.")
     else:
         tg = team_games()
         last = tg["datetime_kst"].max()
-        show_all = st.toggle("과거 팀도 목록에 보이기", value=False,
+        show_all = st.toggle("과거 팀도 목록에 보이기", value=False, key=f"{k}_all",
                              help="끄면 최근 1년 안에 경기한 팀만 보입니다.")
         pool = tg if show_all else tg[tg["datetime_kst"] >= last - pd.Timedelta(days=365)]
         teams = sorted(pool["team"].unique(), key=lambda t: -team_state(t)["elo"])
@@ -77,12 +83,20 @@ with tab_predict:
             return f"{t} · {region(t)} · Elo {team_state(t)['elo']:.0f}"
 
         l1, c1, c2, c3, l3 = st.columns([1, 4, 2, 4, 1], vertical_alignment="bottom")
-        team_a = c1.selectbox("A팀", teams, index=None, placeholder="A팀을 선택하세요", format_func=label)
-        side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False)
+        team_a = c1.selectbox("A팀", teams, index=None, placeholder="A팀을 선택하세요", format_func=label,
+                              key=f"{k}_ta")
+        side = c2.radio("A팀 진영", ["블루", "레드"], horizontal=False, key=f"{k}_side")
         team_b = c3.selectbox("B팀", [t for t in teams if t != team_a], index=None,
-                              placeholder="B팀을 선택하세요", format_func=label)
+                              placeholder="B팀을 선택하세요", format_func=label, key=f"{k}_tb")
     l1.markdown(logo_html(team_a), unsafe_allow_html=True)
     l3.markdown(logo_html(team_b), unsafe_allow_html=True)
+    return {"era": era, "team_a": team_a, "year_a": year_a, "team_b": team_b, "year_b": year_b, "side": side}
+
+
+# ------------------------------------------------------------------ 예측하기
+with tab_predict:
+    sel = choose_teams("pr")
+    era, team_a, year_a, team_b, year_b, side = (sel[x] for x in ("era", "team_a", "year_a", "team_b", "year_b", "side"))
 
     # 화면에 보일 팀 이름 (연도별 팀이면 연도를 앞에 붙인다)
     name_a = f"{year_a} {team_a}" if era and team_a else team_a
@@ -226,6 +240,216 @@ with tab_predict:
                    "팀 실력(Elo) 차이가 더 큰 요인이라 변화 폭은 몇 %p 수준입니다.")
 
     render_prediction()
+
+# ------------------------------------------------------------------ 밴픽 시뮬레이터
+PHASES = [(6, "1차 밴"), (12, "1차 픽"), (16, "2차 밴"), (20, "2차 픽")]
+SIDE_KO = {"blue": "🔵 블루", "red": "🔴 레드"}
+
+
+def phase_name(i: int) -> str:
+    return next(name for end, name in PHASES if i < end)
+
+
+def render_draft(sel: dict) -> None:
+    era, a_blue = sel["era"], sel["side"] == "블루"
+    champs = load_champions()
+    name_ko = dict(zip(champs["champion"], champs["name_ko"]))
+    icon = dict(zip(champs["champion"], champs["icon"]))
+
+    def make_side(t, y):
+        return Side(t, y, era_roster(t, y) if era else current_roster(t), f"{y} {t}" if era else t)
+
+    A, B = make_side(sel["team_a"], sel["year_a"]), make_side(sel["team_b"], sel["year_b"])
+    meta_year = None
+    if era and A.year != B.year:
+        opts = ["각자 시대", f"{A.year}년 메타", f"{B.year}년 메타"]
+        choice = st.radio("메타 기준", opts, horizontal=True, key="bp_meta",
+                          help="각자 시대: 두 팀의 챔피언을 각자 뛰던 해의 메타로 평가합니다. "
+                               "한 해를 고르면 두 팀 모두 그해 메타로 평가합니다 (선수 숙련도는 각자 시대 그대로).")
+        meta_year = None if choice == opts[0] else (A.year if choice == opts[1] else B.year)
+
+    sig = (era, A.team, A.year, B.team, B.year, a_blue, meta_year)
+    if st.session_state.get("bp_sig") != sig:          # 팀·진영·메타가 바뀌면 처음부터
+        st.session_state["bp_sig"], st.session_state["bp_steps"] = sig, []
+    steps: list = st.session_state["bp_steps"]
+    blue, red = (A, B) if a_blue else (B, A)
+    n = len(steps)
+    done = n >= len(DRAFT_ORDER)
+    bd = board(steps)
+
+    top, grid_box, bottom = st.container(), st.container(), st.container()
+
+    # ---- 챔피언 고르기 (누르면 한 단계 진행)
+    with grid_box:
+        if not done:
+            side, action = DRAFT_ORDER[n]
+            actor = blue if side == "blue" else red
+            meta_of_actor = meta_year if meta_year is not None else actor.year
+            known = era_champs(meta_of_actor)
+            role_choice = None
+            if action == "pick":
+                open_roles = [r for r in ROLES if r not in bd[side]["picks"]]
+                labels = ["자동"] + [f"{ROLE_KO[r]} · {display_name(actor.roster[r]) if r in actor.roster else '?'}"
+                                    for r in open_roles]
+                pick_label = st.segmented_control("이번 픽 포지션", labels, default="자동", key=f"bp_role_{n}",
+                                                  help="자동: 그 챔피언이 가장 많이 쓰인 포지션 중 빈 곳에 배정")
+                if pick_label and pick_label != "자동":
+                    role_choice = open_roles[labels.index(pick_label) - 1]
+            roles = main_roles()
+            items = []
+            for c in champs.sort_values("name_ko")["champion"]:
+                state, note = "ok", name_ko.get(c, c)
+                if c in bd["used"]:
+                    state, note = "used", f"{name_ko.get(c, c)} (이미 밴·픽됨)"
+                elif c not in known:
+                    state = "dim"
+                    note = (f"{name_ko.get(c, c)}: {meta_of_actor}년까지 프로 경기 기록 없음 (고를 수는 있음)"
+                            if meta_of_actor else f"{name_ko.get(c, c)}: 프로 경기 기록 없음")
+                items.append({"id": c, "name": name_ko.get(c, c), "icon": icon.get(c, ""),
+                              "roles": roles.get(c, []), "state": state, "note": note})
+            hint = (f"{SIDE_KO[side]} {actor.label}의 {'밴' if action == 'ban' else '픽'} 차례입니다. "
+                    "회색은 그 시대 프로 경기 기록이 없는 챔피언입니다.")
+            clicked = champion_grid(items, key="bp_grid", hint=hint)
+            if clicked and clicked not in bd["used"]:
+                role = None
+                if action == "pick":
+                    role = role_choice or auto_role(clicked, open_roles)
+                steps.append({"side": side, "action": action, "champ": clicked, "role": role})
+                st.rerun()
+
+    # ---- 진행 상황·보드·예상 승률
+    with top:
+        b1, b2, b3 = st.columns([6, 1.2, 1.2], vertical_alignment="center")
+        if done:
+            b1.success("밴픽 완료! 아래는 최종 조합의 예상 승률입니다.")
+        else:
+            side, action = DRAFT_ORDER[n]
+            actor = blue if side == "blue" else red
+            b1.markdown(f"**{n + 1} / {len(DRAFT_ORDER)} · {phase_name(n)}** — {SIDE_KO[side]} **{actor.label}**의 "
+                        f"**{'밴' if action == 'ban' else '픽'}** 차례")
+        if b2.button("↩ 되돌리기", disabled=n == 0, width="stretch", key="bp_undo"):
+            steps.pop()
+            st.rerun()
+        if b3.button("⟲ 처음부터", disabled=n == 0, width="stretch", key="bp_reset"):
+            steps.clear()
+            st.rerun()
+
+        def chip(c, size=34, faded=False):
+            if not c:
+                return (f"<span style='display:inline-block;width:{size}px;height:{size}px;border-radius:6px;"
+                        f"border:1px dashed #d0d5dd;margin-right:4px'></span>")
+            style = "filter:grayscale(1);opacity:0.6;" if faded else ""
+            return (f"<img src='{icon.get(c, '')}' title='{name_ko.get(c, c)}' style='width:{size}px;height:{size}px;"
+                    f"border-radius:6px;margin-right:4px;{style}'>")
+
+        def side_html(key, team: Side):
+            color = "#3B82F6" if key == "blue" else "#EF4444"
+            bans = bd[key]["bans"] + [None] * (5 - len(bd[key]["bans"]))
+            rows = ""
+            for r in ROLES:
+                c = bd[key]["picks"].get(r)
+                player = display_name(team.roster[r]) if r in team.roster else "?"
+                champ_txt = (f"{chip(c, 40)}<b>{name_ko.get(c, c)}</b>" if c
+                             else f"{chip(None, 40)}<span style='color:#98a2b3'>선택 전</span>")
+                rows += (f"<div style='display:flex;align-items:center;gap:8px;padding:4px 0;"
+                         f"border-top:1px solid rgba(128,128,128,0.15)'><span style='width:44px;color:#667085;"
+                         f"font-size:0.8rem'>{ROLE_KO[r]}</span><span style='width:110px;font-size:0.85rem'>{player}</span>"
+                         f"{champ_txt}</div>")
+            return (f"<div style='border:1px solid rgba(128,128,128,0.25);border-top:4px solid {color};"
+                    f"border-radius:10px;padding:10px 12px'><div style='display:flex;align-items:center;gap:8px'>"
+                    f"{logo_html(team.team, 30).replace('height:48px', 'height:34px')}<b>{team.label}</b>"
+                    f"<span style='margin-left:auto;color:{color};font-size:0.85rem'>{SIDE_KO[key]}</span></div>"
+                    f"<div style='margin:6px 0 4px;font-size:0.75rem;color:#667085'>밴</div>"
+                    f"<div>{''.join(chip(c, 30, True) for c in bans)}</div>{rows}</div>")
+
+        l, r = st.columns(2)
+        l.markdown(side_html("blue", blue), unsafe_allow_html=True)
+        r.markdown(side_html("red", red), unsafe_allow_html=True)
+
+        tl = timeline(A, B, a_blue, steps, meta_year)
+        p_proj, p_fixed = projected(A, B, a_blue, steps, meta_year)
+        delta = (tl[-1] - tl[-2]) * 100 if len(tl) > 1 else None
+        m = st.columns(3)
+        m[0].metric(f"{A.label} 예상 세트 승률", f"{p_proj:.1%}",
+                    f"{delta:+.1f}%p (방금 선택)" if delta is not None else None, border=True,
+                    help="아직 고르지 않은 포지션은 그 선수가 남은 주력 챔피언을 고른다고 보고 계산한 승률")
+        m[1].metric("확정된 픽만 반영", f"{p_fixed:.1%}", border=True,
+                    help="고른 챔피언만 반영하고, 빈 포지션은 '보통 선수' 값으로 계산한 승률")
+        m[2].metric("5판 3선승(Bo5) 예상", f"{series_prob(p_proj, 5):.1%}", border=True)
+
+        labels = ["시작"] + [f"{i + 1}. {SIDE_KO[s['side']][2:]} {'밴' if s['action'] == 'ban' else '픽'} "
+                            f"{name_ko.get(s['champ'], s['champ'])}" for i, s in enumerate(steps)]
+        fig = go.Figure()
+        fig.add_scatter(x=list(range(len(tl))), y=tl, mode="lines+markers", line=dict(color=A_COLOR, width=3),
+                        hovertext=labels, hoverinfo="text+y", name=A.label)
+        fig.add_hline(y=0.5, line_dash="dot", line_color="gray")
+        fig.update_layout(height=230, margin=dict(t=30, b=10, l=10, r=10), showlegend=False,
+                          title=dict(text=f"단계별 {A.label} 예상 승률", font_size=14),
+                          yaxis=dict(tickformat=".0%", range=[min(tl + [0.45]) - 0.02, max(tl + [0.55]) + 0.02]),
+                          xaxis=dict(title="밴픽 단계", range=[-0.5, len(DRAFT_ORDER) + 0.5], dtick=2))
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+        if not done:
+            side, action = DRAFT_ORDER[n]
+            actor = blue if side == "blue" else red
+            rec = recommend(A, B, a_blue, steps, meta_year)
+            st.markdown(f"**💡 {actor.label}에게 추천하는 {'밴' if action == 'ban' else '픽'}** "
+                        f"<span style='color:#667085;font-size:0.85rem'>("
+                        + ("상대 선수들의 주력 챔피언 중, 막았을 때 우리 예상 승률이 가장 많이 오르는 순"
+                           if action == "ban" else "우리 선수들의 주력 챔피언 중, 골랐을 때 예상 승률이 가장 많이 오르는 순")
+                        + ")</span>", unsafe_allow_html=True)
+            if rec.empty:
+                st.caption("추천할 후보가 없습니다 (선수 기록 부족).")
+            else:
+                st.dataframe(pd.DataFrame({
+                    "아이콘": rec["champ"].map(icon), "챔피언": rec["champ"].map(lambda c: name_ko.get(c, c)),
+                    "포지션": rec["role"].map(ROLE_KO), "선수": rec["player"].map(display_name),
+                    "선수 경험": rec["games"], "선수 숙련도": rec["mastery"], "예상 승률 변화": rec["gain"] * 100}),
+                    hide_index=True, width="stretch", column_config={
+                        "아이콘": st.column_config.ImageColumn(" ", width="small"),
+                        "선수 경험": st.column_config.NumberColumn(format="%.0f판", help="시간 가중 경기 수"),
+                        "선수 숙련도": st.column_config.NumberColumn(format="percent"),
+                        "예상 승률 변화": st.column_config.NumberColumn(format="%+.1f%%p",
+                                                                   help="차례인 팀 입장의 예상 승률 변화")})
+
+    # ---- 참고 기록 (모델에는 쓰지 않음)
+    with bottom:
+        lanes, duos = references(steps, a_blue)
+        with st.expander("📚 참고 기록: 맞라인 상대 전적 · 함께 쓴 조합 (승률 계산에는 쓰지 않음)",
+                         expanded=bool(len(lanes) or len(duos))):
+            st.caption("2016년 이후 LCK·국제전 전체 기록을 모은 전적입니다. 상성·시너지를 예측 모델에 넣어 시험했지만 "
+                       "무작위로 섞은 대조군보다 나아지지 않아 승률 계산에는 넣지 않았고, 참고용으로만 보여 줍니다.")
+
+            def record(w, n):
+                return f"{w}승 {n - w}패 ({w / n:.0%})" if n else "기록 없음"
+
+            if len(lanes):
+                st.markdown("**맞라인 상대 전적** (A팀 챔피언 기준)")
+                st.dataframe(pd.DataFrame({
+                    "포지션": lanes["role"].map(ROLE_KO),
+                    A.label: lanes["a"].map(lambda c: name_ko.get(c, c)),
+                    B.label: lanes["b"].map(lambda c: name_ko.get(c, c)),
+                    "전적": [record(w, n) for w, n in zip(lanes["w"], lanes["n"])]}), hide_index=True, width="stretch")
+            if len(duos):
+                st.markdown("**함께 쓴 조합 전적** (바텀 듀오 · 정글-미드 · 정글-탑)")
+                st.dataframe(pd.DataFrame({
+                    "팀": duos["team"].map({"A": A.label, "B": B.label}),
+                    "조합": [f"{ROLE_KO[r1]} {name_ko.get(c1, c1)} + {ROLE_KO[r2]} {name_ko.get(c2, c2)}"
+                           for r1, c1, r2, c2 in zip(duos["r1"], duos["c1"], duos["r2"], duos["c2"])],
+                    "전적": [record(w, n) for w, n in zip(duos["w"], duos["n"])]}), hide_index=True, width="stretch")
+            if not len(lanes) and not len(duos):
+                st.caption("같은 포지션끼리, 또는 한 팀의 듀오가 모두 픽되면 여기에 전적이 나타납니다.")
+
+
+with tab_draft:
+    st.caption("공식 대회 순서(밴 6 → 픽 6 → 밴 4 → 픽 4)대로 챔피언을 고르면, 고를 때마다 예상 승률이 바뀝니다. "
+               "아직 고르지 않은 포지션은 그 선수가 **남은 주력 챔피언**을 고른다고 보고 계산하므로, "
+               "상대 선수의 주력 챔피언을 밴하면 확률이 움직입니다.")
+    dsel = choose_teams("bp")
+    if dsel["team_a"] is None or dsel["team_b"] is None:
+        st.info("👆 **A팀과 B팀**을 선택하면 밴픽을 시작할 수 있습니다.")
+    else:
+        render_draft(dsel)
 
 # ------------------------------------------------------------------ 모델 성능
 with tab_perf:

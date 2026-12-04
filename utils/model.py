@@ -324,12 +324,14 @@ def predict(team_a: str, team_b: str, a_blue: bool = True, a_lineup=(), b_lineup
     return float((pa + 1 - pb) / 2), f
 
 
-def era_features(a: tuple[str, int], b: tuple[str, int], a_blue: bool, a_lineup, b_lineup) -> dict:
+def era_features(a: tuple[str, int], b: tuple[str, int], a_blue: bool, a_lineup, b_lineup,
+                 meta_year: int | None = None) -> dict:
     """연도별 팀끼리의 특성. a, b = (팀 이름, 연도).
 
     - Elo·최근 흐름: 각 팀의 그해 마지막 경기 직후 값 (국제전으로 리그 간 실력이 이어진 레이팅)
     - 챔피언·선수 숙련도: 각 팀은 '자기 시대'의 챔피언 메타와 선수 기록으로 계산
     - 상대 전적: 서로 다른 시대의 팀은 맞붙은 적이 없으므로 0.5
+    - meta_year를 주면 두 팀 모두 그해 메타(챔피언 승률)로 평가한다 (선수 숙련도는 각자 시대 그대로)
     """
     _, _, hist = final_model()
     (ta, ya), (tb, yb) = a, b
@@ -337,6 +339,8 @@ def era_features(a: tuple[str, int], b: tuple[str, int], a_blue: bool, a_lineup,
     va, vb = hist.era_view(ya), hist.era_view(yb)
     ma, ca = va.lineup_scores(list(a_lineup), va.last_time)
     mb, cb = vb.lineup_scores(list(b_lineup), vb.last_time)
+    if meta_year is not None:                 # 챔피언 메타만 한 시대로 통일
+        va = vb = hist.era_view(meta_year)
     return {
         "elo_diff": sa["elo"] - sb["elo"],
         "form_diff": sa["form"] - sb["form"],
@@ -349,11 +353,12 @@ def era_features(a: tuple[str, int], b: tuple[str, int], a_blue: bool, a_lineup,
     }
 
 
-def predict_era(a: tuple[str, int], b: tuple[str, int], a_blue: bool = True, a_lineup=(), b_lineup=()):
+def predict_era(a: tuple[str, int], b: tuple[str, int], a_blue: bool = True, a_lineup=(), b_lineup=(),
+                meta_year: int | None = None):
     """연도별 팀끼리 가상 대결: A팀이 한 세트를 이길 확률과 특성 값."""
     model, _, _ = final_model()
-    f = era_features(a, b, a_blue, a_lineup, b_lineup)
-    g = era_features(b, a, not a_blue, b_lineup, a_lineup)
+    f = era_features(a, b, a_blue, a_lineup, b_lineup, meta_year)
+    g = era_features(b, a, not a_blue, b_lineup, a_lineup, meta_year)
     pa = model.predict_proba(pd.DataFrame([f])[list(FEATURES)])[0, 1]
     pb = model.predict_proba(pd.DataFrame([g])[list(FEATURES)])[0, 1]
     return float((pa + 1 - pb) / 2), f
