@@ -10,9 +10,9 @@ from utils.model import (FEATURES, TEST_FROM, champ_pool, contributions, current
                          era_state, era_teams, era_years, evaluate, final_model, importances, player_champ,
                          predict, predict_era, series_prob, signature_champs, team_state)
 from utils.draft import (DRAFT_ORDER, FLAG_KO, ROLES, Side, auto_role, board, draft_board, era_champs, main_roles,
-                         meta_year_of, pick_flags,
+                         meta_year_of, move_pick, pick_flags, reassign,
                          projected, recommend, references, timeline)
-from utils.teams import ROLE_KO, ROLE_ORDER, display_name, team_games, team_info
+from utils.teams import ROLE_KO, ROLE_ORDER, display_name, season_aliases, team_games, team_info
 
 A_COLOR, B_COLOR = "#C89B3C", "#3B82F6"
 
@@ -78,7 +78,8 @@ def choose_teams(k: str) -> dict:
         show_all = st.toggle("과거 팀도 목록에 보이기", value=False, key=f"{k}_all",
                              help="끄면 최근 1년 안에 경기한 팀만 보입니다.")
         pool = tg if show_all else tg[tg["datetime_kst"] >= last - pd.Timedelta(days=365)]
-        teams = sorted(pool["team"].unique(), key=lambda t: -team_state(t)["elo"])
+        # 같은 팀의 여러 이름(예: AG.AL / Anyone's Legend)은 가장 최근에 쓴 이름 하나로
+        teams = sorted(set(season_aliases(pool).values()), key=lambda t: -team_state(t)["elo"])
 
         def label(t: str) -> str:
             return f"{t} · {region(t)} · Elo {team_state(t)['elo']:.0f}"
@@ -281,11 +282,14 @@ def render_draft(sel: dict) -> None:
     # ---- 진행 상황·되돌리기
     b1, b2, b3 = st.columns([6, 1.2, 1.2], vertical_alignment="center")
     if done:
-        b1.success("밴픽 완료! 아래는 최종 조합의 예상 승률입니다.")
+        b1.success("밴픽 완료! 포지션이 다르면 챔피언을 누른 뒤 같은 팀의 다른 칸을 눌러 바꿀 수 있습니다.")
     else:
         b1.markdown(f"**{n + 1} / {len(DRAFT_ORDER)} · {phase_name(n)}**")
     if b2.button("↩ 되돌리기", disabled=n == 0, width="stretch", key="bp_undo"):
         steps.pop()
+        reassign(steps, "blue", blue)
+        reassign(steps, "red", red)
+        st.session_state["bp_ver"] = st.session_state.get("bp_ver", 0) + 1
         st.rerun()
     if b3.button("⟲ 처음부터", disabled=n == 0, width="stretch", key="bp_reset"):
         steps.clear()
@@ -316,7 +320,7 @@ def render_draft(sel: dict) -> None:
 
     tl = timeline(A, B, a_blue, steps, meta_year)
     p_proj, p_fixed = projected(A, B, a_blue, steps, meta_year)
-    data = {"step": n, "blue": panel("blue", blue), "red": panel("red", red),
+    data = {"step": n, "ver": st.session_state.get("bp_ver", 0), "blue": panel("blue", blue), "red": panel("red", red),
             "prob": {"blue": p_proj if a_blue else 1 - p_proj}, "active": None, "items": [], "recs": [],
             "status": "", "hint": "", "rec_title": ""}
     if not done:
@@ -353,22 +357,35 @@ def render_draft(sel: dict) -> None:
                        else f"추천 픽 ({actor.label} 선수들의 주력 챔피언 중 승률이 가장 오르는 순)"),
             hint=("회색은 그 시대 프로 경기 기록이 없는 챔피언입니다."
                   + (" 픽 포지션은 자동으로 정해지며, 왼쪽·오른쪽의 빈 칸을 눌러 직접 지정할 수 있습니다. "
-                     "그 포지션에서 거의 안 쓰인 챔피언이나 메타 밖 챔피언을 픽하면 ⚠ 표시와 함께 승률이 내려갑니다."
+                     "그 포지션에서 거의 안 쓰인 챔피언이나 메타 밖 챔피언을 픽하면 ⚠ 표시와 함께 승률이 내려갑니다. "
+                     "여러 포지션이 가능한 챔피언은 픽할 때마다 팀 전체를 다시 배치하고, 픽한 챔피언을 누른 뒤 "
+                     "같은 팀의 다른 칸을 누르면 자리를 바꿀 수 있습니다."
                      if action == "pick" else "")))
-        clicked = draft_board(data, key="bp_board")
-        if clicked:
-            step_s, champ_id, role = (clicked.split("|") + ["", "", ""])[:3]
-            if step_s == str(n) and champ_id and champ_id not in bd["used"]:
-                if action == "pick":
-                    role = role if role in open_roles else auto_role(champ_id, open_roles)
-                steps.append({"side": side, "action": action, "champ": champ_id,
-                              "role": role if action == "pick" else None})
-                st.rerun()
-    else:
-        draft_board(data, key="bp_board")
+    clicked, moved = draft_board(data, key="bp_board")
+    if clicked and not done:
+        step_s, champ_id, role = (clicked.split("|") + ["", "", ""])[:3]
+        if step_s == str(n) and champ_id and champ_id not in bd["used"]:
+            if action == "pick":
+                pinned = role in open_roles                    # 빈칸을 눌러 포지션을 지정한 경우만 고정
+                steps.append({"side": side, "action": "pick", "champ": champ_id,
+                              "role": role if pinned else auto_role(champ_id, open_roles), "pin": pinned})
+                reassign(steps, side, actor)                   # 플렉스 픽: 그 팀 챔피언 전체를 다시 배치
+            else:
+                steps.append({"side": side, "action": "ban", "champ": champ_id, "role": None})
+            st.session_state["bp_ver"] = st.session_state.get("bp_ver", 0) + 1
+            st.rerun()
+    if moved:
+        ver_s, mside, src, dst = (moved.split("|") + ["", "", "", ""])[:4]
+        if ver_s == str(data["ver"]) and mside in ("blue", "red") and src in ROLES and dst in ROLES:
+            move_pick(steps, mside, src, dst)
+            st.session_state["bp_ver"] = st.session_state.get("bp_ver", 0) + 1
+            st.session_state["bp_moved_ver"] = st.session_state["bp_ver"]   # 자리 바꾸기는 '방금 선택'이 아님
+            st.rerun()
 
     # ---- 예상 승률 자세히
     delta = (tl[-1] - tl[-2]) * 100 if len(tl) > 1 else None
+    if st.session_state.get("bp_moved_ver") == st.session_state.get("bp_ver"):
+        delta = None
     m = st.columns(3)
     m[0].metric(f"{A.label} 예상 세트 승률", f"{p_proj:.1%}",
                 f"{delta:+.1f}%p (방금 선택)" if delta is not None else None, border=True,

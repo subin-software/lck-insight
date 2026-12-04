@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
 from collections import defaultdict
 from dataclasses import dataclass
@@ -104,6 +105,61 @@ def board(steps: list[dict]) -> dict:
             out[s["side"]]["picks"][s["role"]] = s["champ"]
     used = {s["champ"] for s in steps if s["champ"]}
     return {**out, "used": used}
+
+
+@st.cache_data
+def player_champ_games() -> dict:
+    """(선수, 챔피언) → 그 선수가 그 챔피언으로 뛴 경기 수 (모든 리그)."""
+    return load_players().groupby(["player", "champion"]).size().to_dict()
+
+
+def role_fit(team: Side, champ: str, role: str) -> float:
+    """챔피언을 그 포지션에 놓았을 때의 자연스러움 (클수록 자연스러움).
+
+    챔피언의 프로 경기 포지션 비율(로그)에, 그 포지션 선수가 그 챔피언을 써 본 경기 수를 더한다.
+    → 카밀(탑 70%, 서포터 5%)도 서포터 선수가 카밀을 많이 썼으면 서포터로 간다.
+    """
+    share = role_shares().get((champ, role), 0.0)
+    games = player_champ_games().get((team.roster.get(role), champ), 0)
+    return math.log(share + 0.001) + 0.5 * math.log1p(games)
+
+
+def assign_roles(team: Side, picks: list[tuple[str, str | None]]) -> list[str]:
+    """한 팀의 픽 [(챔피언, 고정 포지션 또는 None)] → 각 픽의 포지션.
+
+    실제 대회처럼 여러 포지션이 가능한 챔피언(플렉스 픽)이 있으므로, 픽할 때마다 그 팀의 챔피언 전체를
+    다시 배치해 role_fit 합이 가장 큰 조합을 고른다. 사용자가 지정한(고정) 포지션은 그대로 둔다.
+    """
+    fixed = {i: r for i, (_, r) in enumerate(picks) if r}
+    free = [i for i in range(len(picks)) if i not in fixed]
+    roles = [r for r in ROLES if r not in fixed.values()]
+    best, best_score = None, -math.inf
+    for perm in itertools.permutations(roles, len(free)):       # 최대 5! = 120가지
+        score = sum(role_fit(team, picks[i][0], r) for i, r in zip(free, perm))
+        if score > best_score + 1e-9:
+            best, best_score = perm, score
+    out = [fixed.get(i) for i in range(len(picks))]
+    for i, r in zip(free, best or []):
+        out[i] = r
+    return out
+
+
+def reassign(steps: list[dict], side: str, team: Side) -> None:
+    """그 진영의 픽 포지션을 다시 배치한다 (steps를 그 자리에서 고침). 'pin'이 있는 픽은 고정."""
+    idx = [k for k, s in enumerate(steps) if s["side"] == side and s["action"] == "pick"]
+    roles = assign_roles(team, [(steps[k]["champ"], steps[k]["role"] if steps[k].get("pin") else None) for k in idx])
+    for k, r in zip(idx, roles):
+        steps[k]["role"] = r
+
+
+def move_pick(steps: list[dict], side: str, src: str, dst: str) -> None:
+    """그 진영에서 src 포지션의 픽을 dst로 옮긴다 (dst에 픽이 있으면 서로 바꿈). 둘 다 고정된다."""
+    for s in steps:
+        if s["side"] == side and s["action"] == "pick":
+            if s["role"] == src:
+                s["role"], s["pin"] = dst, True
+            elif s["role"] == dst:
+                s["role"], s["pin"] = src, True
 
 
 def auto_role(champ: str, open_roles: list[str]) -> str:
@@ -333,6 +389,7 @@ _BOARD_CSS = """
 .db-pick .slot.bad { border:2px solid #dc2626; }
 .db-pick.can { cursor:pointer; } .db-pick.can:hover { background:rgba(200,155,60,0.10); }
 .db-pick.sel { background:rgba(200,155,60,0.18); }
+.db-pick.sw { background:rgba(59,130,246,0.12); outline:2px solid #3B82F6; }
 .db-mid { min-width:0; }
 .db-prob { margin-bottom:8px; }
 .db-prob .nums { display:flex; justify-content:space-between; font-size:13px; font-weight:700; }
@@ -360,7 +417,7 @@ _BOARD_CSS = """
 .cg div.dim img { filter:grayscale(1); opacity:0.55; } .cg div.dim { color:#98a2b3; }
 .cg div.used { cursor:not-allowed; } .cg div.used:hover { background:none; }
 .cg div.used img { filter:grayscale(1); opacity:0.2; } .cg div.used span { text-decoration:line-through; color:#c0c4cc; }
-.cg-done { padding:30px 10px; text-align:center; color:#667085; font-size:14px; }
+.cg-done { grid-column:1/-1; padding:30px 10px; text-align:center; color:#667085; font-size:14px; }
 """
 
 _BOARD_JS = """
@@ -381,9 +438,12 @@ export default function({ data, setTriggerValue, parentElement }) {
             bar.appendChild(b);
         });
     }
-    if (root.dataset.step !== String(data.step)) { root.dataset.step = String(data.step); root.dataset.sel = ''; }
+    if (root.dataset.step !== String(data.step) || root.dataset.ver !== String(data.ver)) {
+        root.dataset.step = String(data.step); root.dataset.ver = String(data.ver); root.dataset.sel = ''; root.dataset.swap = '';
+    }
     root._data = data;
     root._send = (id, role) => setTriggerValue('clicked', [data.step, id, role || ''].join('|'));
+    root._move = (side, a, b) => setTriggerValue('moved', [data.ver, side, a, b].join('|'));
     drawAll(root);
 }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -400,11 +460,17 @@ function drawSide(root, key) {
     h += '</div><div class="db-lbl">픽</div>';
     const picking = a && a.side === key && a.action === 'pick';
     const sel = root.dataset.sel;
+    const [swSide, swRole] = (root.dataset.swap || ':').split(':');
+    const swapping = swSide === key;
     t.picks.forEach(p => {
-        const can = picking && !p.champ;
+        const can = picking && !p.champ && !swapping;
         const now = can && (sel ? sel === p.role : false);
-        h += `<div class="db-pick${can ? ' can' : ''}${now ? ' sel' : ''}" data-role="${esc(p.role)}"`
-           + (can ? ' title="눌러서 이번 픽의 포지션으로 지정 (다시 누르면 자동)"' : '') + '>'
+        const movable = !!p.champ || swapping;
+        const tip = swapping ? (swRole === p.role ? '다시 누르면 취소' : '눌러서 선택한 챔피언과 자리 바꾸기')
+                  : p.champ ? '눌러서 고른 뒤 같은 팀의 다른 칸을 누르면 포지션을 바꿉니다'
+                  : can ? '눌러서 이번 픽의 포지션으로 지정 (다시 누르면 자동)' : '';
+        h += `<div class="db-pick${can || movable ? ' can' : ''}${now ? ' sel' : ''}${swapping && swRole === p.role ? ' sw' : ''}" data-role="${esc(p.role)}" data-has="${p.champ ? 1 : 0}"`
+           + (tip ? ` title="${tip}"` : '') + '>'
            + (p.champ ? `<span class="slot filled${p.warn ? ' bad' : ''}"${p.warn ? ` title="${esc(p.warn_note)}"` : ''}><img src="${esc(p.champ.icon)}"></span>` : `<span class="slot${can && (!sel || now) ? ' now' : ''}"></span>`)
            + `<div class="who"><div class="role">${esc(p.role_ko)} · <span class="player">${esc(p.player)}</span></div>`
            + (p.champ ? `<div class="champ">${esc(p.champ.name)}</div>` + (p.warn ? `<div class="warn" title="${esc(p.warn_note)}">⚠ ${esc(p.warn)}</div>` : '') : `<div class="champ empty">${can ? (now ? '이 포지션에 픽' : '선택 전') : '선택 전'}</div>`)
@@ -412,7 +478,16 @@ function drawSide(root, key) {
     });
     el.innerHTML = h;
     el.querySelectorAll('.db-pick.can').forEach(row => row.onclick = () => {
-        root.dataset.sel = root.dataset.sel === row.dataset.role ? '' : row.dataset.role; drawAll(root);
+        const r = row.dataset.role, [ss, sr] = (root.dataset.swap || ':').split(':');
+        if (ss === key) {                                   // 자리 바꾸기: 두 번째로 누른 칸
+            root.dataset.swap = '';
+            if (sr !== r) { root._move(key, sr, r); return; }
+        } else if (row.dataset.has === '1') {               // 픽한 챔피언을 누르면 자리 바꾸기 시작
+            root.dataset.swap = key + ':' + r; root.dataset.sel = '';
+        } else {                                            // 빈칸: 이번 픽 포지션 지정
+            root.dataset.sel = root.dataset.sel === r ? '' : r;
+        }
+        drawAll(root);
     });
 }
 function drawTop(root) {
@@ -433,7 +508,7 @@ function drawTop(root) {
     }
     el.innerHTML = h;
     el.querySelectorAll('.db-rec .c').forEach(c => c.onclick = () => {
-        const r = d.recs[+c.dataset.i]; root._send(r.id, d.active.action === 'pick' ? (root.dataset.sel || r.role) : '');
+        const r = d.recs[+c.dataset.i]; root._send(r.id, d.active.action === 'pick' ? root.dataset.sel : '');
     });
 }
 function drawGrid(root) {
@@ -442,6 +517,7 @@ function drawGrid(root) {
     const q = root.querySelector('input').value.trim().toLowerCase(), role = root.dataset.role;
     root.querySelectorAll('.cg-bar button').forEach(b => b.classList.toggle('on', b.dataset.k === role));
     grid.innerHTML = '';
+    root.querySelector('.cg-bar').style.display = d.active ? '' : 'none';
     if (!d.active) { grid.innerHTML = '<div class="cg-done">밴픽이 끝났습니다. 아래에서 단계별 승률 변화와 참고 기록을 확인하세요.</div>'; return; }
     d.items.forEach(it => {
         if (q && !(it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q))) return;
@@ -459,10 +535,12 @@ def draft_board(data: dict, key: str):
     """밴픽 화면 전체(블루 팀 | 예상 승률·추천·챔피언 고르기 | 레드 팀)를 한 컴포넌트로 그린다.
 
     검색어·포지션 필터·픽 포지션 지정은 브라우저 안에서만 바뀌어 앱이 다시 실행되지 않는다.
-    챔피언(격자 또는 추천)을 누르면 "단계|챔피언|포지션" 문자열을 돌려준다 (누르지 않았으면 None).
+    (clicked, moved)를 돌려준다. clicked: 챔피언(격자 또는 추천)을 누르면 "단계|챔피언|지정한 포지션",
+    moved: 픽한 챔피언의 자리를 바꾸면 "판 번호|진영|원래 포지션|옮길 포지션" (없으면 None).
     """
     global _BOARD
     if _BOARD is None:
         _BOARD = st.components.v2.component("lck_draft_board", css=_BOARD_CSS, js=_BOARD_JS)
-    result = _BOARD(data={**data, "roles": ROLE_FILTER}, key=key, on_clicked_change=lambda: None)
-    return getattr(result, "clicked", None)
+    result = _BOARD(data={**data, "roles": ROLE_FILTER}, key=key, on_clicked_change=lambda: None,
+                    on_moved_change=lambda: None)
+    return getattr(result, "clicked", None), getattr(result, "moved", None)

@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from utils.data_loader import has_data, load_schedule
-from utils.teams import lineage_of
+from utils.teams import lineage_of, season_aliases
 from utils.match_view import GOLD, LEAGUE_COLOR, render_match, short
 
 st.title("📅 경기 일정")
@@ -23,7 +23,8 @@ sched = load_schedule().dropna(subset=["datetime_kst"]).sort_values("datetime_ks
 with st.container(border=True):
     c1, c2 = st.columns([3, 2])
     leagues = c1.pills("대회", list(LEAGUE_COLOR), selection_mode="multi", default=list(LEAGUE_COLOR))
-    all_teams = sorted(set(sched["team1"].dropna()) | set(sched["team2"].dropna()))
+    played = pd.concat([sched[[c, "datetime_kst"]].rename(columns={c: "team"}) for c in ("team1", "team2")]).dropna()
+    all_teams = sorted(set(season_aliases(played).values()))   # 같은 팀의 여러 이름은 최근 이름 하나로
     team_filter = c2.selectbox("팀", all_teams, index=None, placeholder="전체 팀 (선택하면 그 팀 경기만)")
 
 view = sched[sched["league_short"].isin(leagues or [])]

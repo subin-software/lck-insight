@@ -8,7 +8,7 @@ from utils.data_loader import has_data
 from utils.international import (LEAGUE_COLOR, MAJOR, intl_games, intl_series, league_counts, league_matrix,
                                  team_league, tournament_results)
 from utils.meta import champion_table
-from utils.teams import lineage_of, team_games
+from utils.teams import lineage_of, season_aliases, team_games
 from utils.teams import show_table
 
 STAGE_KO = {"Finals": "결승", "Semifinals": "4강", "Quarterfinals": "8강"}
@@ -106,7 +106,9 @@ with tab_titles:
 # ------------------------------------------------------------------ 팀 상대 전적
 with tab_team:
     lg = team_league()
-    counts = series.groupby("team").size().sort_values(ascending=False)
+    # 같은 팀의 여러 이름(예: SK Telecom T1 / T1, AG.AL / Anyone's Legend)은 가장 최근에 쓴 이름 하나로
+    alias = season_aliases(series)
+    counts = series["team"].map(alias).value_counts()
     label = lambda t: f"{t} ({lg.get(t, '기타')})"
     t1, t2 = st.columns(2)
     team_a = t1.selectbox("팀 A", list(counts.index), index=None, placeholder="팀을 선택하세요", format_func=label)
@@ -115,7 +117,7 @@ with tab_team:
     else:
         names = lineage_of(team_a)             # 이름이 바뀐 시기 기록도 함께 (예: SK Telecom T1 → T1)
         mine = series[series["team"].isin(names)]
-        opps = mine.groupby("opponent").size().sort_values(ascending=False)
+        opps = mine["opponent"].map(lambda o: alias.get(o, o)).value_counts()
         team_b = t2.selectbox("팀 B (선택하면 맞대결 기록)", list(opps.index), index=None,
                               placeholder="전체 상대", format_func=label)
         if team_b is None:
