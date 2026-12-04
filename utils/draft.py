@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -113,6 +114,66 @@ def auto_role(champ: str, open_roles: list[str]) -> str:
     return open_roles[0]
 
 
+# ---------------------------------------------------------------- 규칙 기반 보정 (모델 밖)
+# 프로 경기에서는 오프롤·오프메타 픽이 준비된 전략일 때만 나와 실제 승률이 오히려 50%를 조금 넘는다
+# (포지션 비율 5% 미만 1,383건 52.4%, 최근 1년 0판 472건 52.1%). 그래서 모델은 이런 픽을 벌할 수 없고,
+# 준비 없이 아무 챔피언이나 고를 수 있는 시뮬레이터에서만 규칙으로 승률을 깎는다. 크기는 판단으로 정한 값.
+ROLE_MIN_SHARE = 0.05      # 그 포지션 출전 비율이 이보다 낮으면 "포지션 불일치"
+ROLE_PENALTY = 0.5         # 로짓 감소량: 50% 근처에서 약 -12%p
+META_PENALTY = 0.2         # 로짓 감소량: 50% 근처에서 약 -5%p
+FLAG_KO = {"role": "포지션 불일치", "meta": "메타 밖"}
+
+
+@st.cache_data
+def role_shares() -> dict:
+    """(챔피언, 포지션) → 그 챔피언 프로 출전 중 그 포지션 비율 (전체 기간 LCK·국제전)."""
+    p = load_players()
+    p = p[p["scope"].isin(["LCK", "INTL"])]
+    return p.groupby("champion")["role"].value_counts(normalize=True).to_dict()
+
+
+@st.cache_data
+def year_champs() -> dict[int, set]:
+    """연도 → 그해 프로 경기(LCK·국제전)에 나온 챔피언."""
+    p = load_players()
+    p = p[p["scope"].isin(["LCK", "INTL"])]
+    return {int(y): set(d["champion"]) for y, d in p.groupby(p["datetime_kst"].dt.year)}
+
+
+def meta_year_of(side: Side, meta_year=None) -> int:
+    """그 팀의 챔피언을 평가할 메타 연도 (현재 팀이면 데이터의 마지막 연도)."""
+    return meta_year if meta_year is not None else (side.year if side.year is not None else max(year_champs()))
+
+
+def pick_flags(champ: str, role: str, year: int) -> list[str]:
+    """그 픽의 문제: 'role'(그 포지션에서 거의 안 쓰임), 'meta'(그해·전년도 프로 경기에 안 나옴)."""
+    flags = []
+    if role_shares().get((champ, role), 0.0) < ROLE_MIN_SHARE:
+        flags.append("role")
+    yc = year_champs()
+    if champ not in yc.get(year, set()) | yc.get(year - 1, set()):
+        flags.append("meta")
+    return flags
+
+
+def penalty(picks: dict, year: int) -> float:
+    """확정된 픽들의 로짓 감소량 합."""
+    total = 0.0
+    for role, champ in picks.items():
+        f = pick_flags(champ, role, year)
+        total += ROLE_PENALTY * ("role" in f) + META_PENALTY * ("meta" in f)
+    return total
+
+
+def adjust(p: float, pen_a: float, pen_b: float) -> float:
+    """A팀 승률 p에 두 팀의 보정을 로짓으로 반영."""
+    if not pen_a and not pen_b:
+        return p
+    p = min(max(p, 1e-6), 1 - 1e-6)
+    z = math.log(p / (1 - p)) - pen_a + pen_b
+    return 1 / (1 + math.exp(-z))
+
+
 # ---------------------------------------------------------------- 승률 계산
 def best_available(side: Side, picks: dict, unavailable: set) -> dict:
     """빈 포지션을 그 선수의 주력 챔피언(그 시대 기준, 많이 쓴 순) 중 남은 것으로 채운 조합."""
@@ -154,8 +215,10 @@ def projected(a: Side, b: Side, a_blue: bool, steps: list[dict], meta_year=None)
     used = bd["used"]
     full_a = best_available(a, bd[sa]["picks"], used)
     full_b = best_available(b, bd[sb]["picks"], used | set(full_a.values()))
-    return (win_prob(a, b, a_blue, full_a, full_b, meta_year),
-            win_prob(a, b, a_blue, bd[sa]["picks"], bd[sb]["picks"], meta_year))
+    pen_a = penalty(bd[sa]["picks"], meta_year_of(a, meta_year))   # 규칙 보정은 실제로 고른 픽에만
+    pen_b = penalty(bd[sb]["picks"], meta_year_of(b, meta_year))
+    return (adjust(win_prob(a, b, a_blue, full_a, full_b, meta_year), pen_a, pen_b),
+            adjust(win_prob(a, b, a_blue, bd[sa]["picks"], bd[sb]["picks"], meta_year), pen_a, pen_b))
 
 
 def timeline(a: Side, b: Side, a_blue: bool, steps: list[dict], meta_year=None) -> list[float]:
@@ -238,73 +301,168 @@ def model_ready() -> None:
     final_model()
 
 
-# ---------------------------------------------------------------- 챔피언 고르기 격자 (컴포넌트)
-_GRID = None
+# ---------------------------------------------------------------- 밴픽 화면 (컴포넌트)
+_BOARD = None
 ROLE_FILTER = [("all", "전체"), ("Top", "탑"), ("Jungle", "정글"), ("Mid", "미드"), ("Bot", "원딜"), ("Support", "서포터")]
 
+_BOARD_CSS = """
+.db { display:grid; grid-template-columns:minmax(200px,240px) 1fr minmax(200px,240px); gap:10px; align-items:start; }
+@media (max-width: 900px) { .db { grid-template-columns:1fr; } }
+.db-side { border:1px solid rgba(128,128,128,0.25); border-radius:10px; padding:8px 10px; background:#fff; }
+.db-side.blue { border-top:4px solid #3B82F6; } .db-side.red { border-top:4px solid #EF4444; }
+.db-head { display:flex; align-items:center; gap:6px; font-weight:700; font-size:14px; min-height:34px; }
+.db-head img { width:28px; height:28px; object-fit:contain; }
+.db-head .tag { margin-left:auto; font-size:12px; font-weight:600; }
+.db-side.blue .tag { color:#3B82F6; } .db-side.red .tag { color:#EF4444; }
+.db-side.red .db-head { flex-direction:row-reverse; } .db-side.red .db-head .tag { margin-left:0; margin-right:auto; }
+.db-lbl { font-size:11px; color:#667085; margin:6px 0 3px; }
+.db-bans { display:flex; gap:4px; } .db-side.red .db-bans { flex-direction:row-reverse; }
+.slot { box-sizing:border-box; flex:none; border-radius:6px; border:1px dashed #d0d5dd; background:#f8f9fb; overflow:hidden; display:block; }
+.slot img { width:100%; height:100%; display:block; object-fit:cover; }
+.slot.ban { width:34px; height:34px; } .slot.ban img { filter:grayscale(1); opacity:0.6; }
+.slot.filled { border:1px solid transparent; background:none; }
+.slot.now { border:2px solid #C89B3C; background:rgba(200,155,60,0.12); animation:db-pulse 1.2s ease-in-out infinite; }
+@keyframes db-pulse { 50% { box-shadow:0 0 0 3px rgba(200,155,60,0.35); } }
+.db-pick { display:flex; align-items:center; gap:8px; padding:5px 4px; border-top:1px solid rgba(128,128,128,0.15); border-radius:6px; }
+.db-side.red .db-pick { flex-direction:row-reverse; text-align:right; }
+.db-pick .slot { width:46px; height:46px; }
+.db-pick .who { line-height:1.25; min-width:0; }
+.db-pick .role { font-size:11px; color:#667085; } .db-pick .player { font-size:13px; }
+.db-pick .champ { font-size:13px; font-weight:700; } .db-pick .champ.empty { font-weight:400; color:#98a2b3; }
+.db-pick .warn { font-size:11px; color:#dc2626; font-weight:600; }
+.db-pick .slot.bad { border:2px solid #dc2626; }
+.db-pick.can { cursor:pointer; } .db-pick.can:hover { background:rgba(200,155,60,0.10); }
+.db-pick.sel { background:rgba(200,155,60,0.18); }
+.db-mid { min-width:0; }
+.db-prob { margin-bottom:8px; }
+.db-prob .nums { display:flex; justify-content:space-between; font-size:13px; font-weight:700; }
+.db-prob .nums .b { color:#3B82F6; } .db-prob .nums .r { color:#EF4444; }
+.db-prob .bar { display:flex; height:10px; border-radius:5px; overflow:hidden; margin-top:3px; }
+.db-prob .bar span:first-child { background:#3B82F6; } .db-prob .bar span:last-child { background:#EF4444; }
+.db-status { font-size:13.5px; margin:0 0 6px; } .db-status b.blue { color:#3B82F6; } .db-status b.red { color:#EF4444; }
+.db-rec { border:1px solid rgba(200,155,60,0.45); background:rgba(200,155,60,0.06); border-radius:8px; padding:6px 8px; margin-bottom:8px; }
+.db-rec .t { font-size:12px; color:#667085; margin-bottom:4px; } .db-rec .t b { color:#1f2933; }
+.db-rec .list { display:flex; gap:6px; flex-wrap:wrap; }
+.db-rec .c { display:flex; align-items:center; gap:6px; border:1px solid #e4d3a8; background:#fff; border-radius:8px; padding:3px 8px 3px 3px; cursor:pointer; font-size:12px; line-height:1.2; }
+.db-rec .c:hover { border-color:#C89B3C; background:rgba(200,155,60,0.15); }
+.db-rec .c img { width:34px; height:34px; border-radius:5px; display:block; }
+.db-rec .c .g { color:#16a34a; font-weight:700; } .db-rec .c .g.neg { color:#dc2626; }
+.db-rec .c .sub { color:#667085; font-size:11px; }
+.cg-bar { display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-bottom:6px; }
+.cg-bar input { flex:1; min-width:140px; padding:5px 10px; border:1px solid #d0d5dd; border-radius:8px; font-size:13px; }
+.cg-bar button { border:1px solid #d0d5dd; background:#fff; border-radius:16px; padding:3px 10px; font-size:12.5px; cursor:pointer; }
+.cg-bar button.on { background:#C89B3C; border-color:#C89B3C; color:#fff; }
+.cg-hint { font-size:12px; color:#667085; margin:0 0 4px; }
+.cg { display:grid; grid-template-columns:repeat(auto-fill, minmax(60px, 1fr)); gap:4px; max-height:300px; overflow-y:auto; padding:2px; }
+.cg div { text-align:center; cursor:pointer; border-radius:8px; padding:3px 0; font-size:11px; line-height:1.2; }
+.cg div:hover { background:rgba(200,155,60,0.15); }
+.cg img { width:44px; height:44px; border-radius:6px; display:block; margin:0 auto 2px; }
+.cg div.dim img { filter:grayscale(1); opacity:0.55; } .cg div.dim { color:#98a2b3; }
+.cg div.used { cursor:not-allowed; } .cg div.used:hover { background:none; }
+.cg div.used img { filter:grayscale(1); opacity:0.2; } .cg div.used span { text-decoration:line-through; color:#c0c4cc; }
+.cg-done { padding:30px 10px; text-align:center; color:#667085; font-size:14px; }
+"""
 
-def champion_grid(items: list[dict], key: str, hint: str = ""):
-    """챔피언 아이콘 격자. items: [{id, name, icon, roles, state, note}] (state: ok / dim / used).
+_BOARD_JS = """
+export default function({ data, setTriggerValue, parentElement }) {
+    let root = parentElement.querySelector('.db');
+    if (!root) {
+        root = document.createElement('div'); root.className = 'db';
+        root.innerHTML = '<div class="db-side blue"></div><div class="db-mid"><div class="db-top"></div>'
+            + '<div class="cg-bar"><input type="search" placeholder="챔피언 검색"></div>'
+            + '<p class="cg-hint"></p><div class="cg"></div></div><div class="db-side red"></div>';
+        parentElement.appendChild(root);
+        root.dataset.role = 'all';
+        root.querySelector('input').addEventListener('input', () => drawGrid(root));
+        const bar = root.querySelector('.cg-bar');
+        data.roles.forEach(([k, label]) => {
+            const b = document.createElement('button'); b.textContent = label; b.dataset.k = k;
+            b.onclick = () => { root.dataset.role = k; drawGrid(root); };
+            bar.appendChild(b);
+        });
+    }
+    if (root.dataset.step !== String(data.step)) { root.dataset.step = String(data.step); root.dataset.sel = ''; }
+    root._data = data;
+    root._send = (id, role) => setTriggerValue('clicked', [data.step, id, role || ''].join('|'));
+    drawAll(root);
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function drawAll(root) { drawSide(root, 'blue'); drawSide(root, 'red'); drawTop(root); drawGrid(root); }
+function drawSide(root, key) {
+    const d = root._data, t = d[key], a = d.active, el = root.querySelector('.db-side.' + key);
+    const nowBan = a && a.side === key && a.action === 'ban' ? t.bans.findIndex(x => !x) : -1;
+    let h = `<div class="db-head">${t.logo ? `<img src="${esc(t.logo)}">` : ''}<span>${esc(t.label)}</span><span class="tag">${esc(t.side_ko)}</span></div>`;
+    h += '<div class="db-lbl">밴</div><div class="db-bans">';
+    t.bans.forEach((c, i) => {
+        h += c ? `<span class="slot ban filled" title="${esc(c.name)}"><img src="${esc(c.icon)}"></span>`
+               : `<span class="slot ban${i === nowBan ? ' now' : ''}"></span>`;
+    });
+    h += '</div><div class="db-lbl">픽</div>';
+    const picking = a && a.side === key && a.action === 'pick';
+    const sel = root.dataset.sel;
+    t.picks.forEach(p => {
+        const can = picking && !p.champ;
+        const now = can && (sel ? sel === p.role : false);
+        h += `<div class="db-pick${can ? ' can' : ''}${now ? ' sel' : ''}" data-role="${esc(p.role)}"`
+           + (can ? ' title="눌러서 이번 픽의 포지션으로 지정 (다시 누르면 자동)"' : '') + '>'
+           + (p.champ ? `<span class="slot filled${p.warn ? ' bad' : ''}"${p.warn ? ` title="${esc(p.warn_note)}"` : ''}><img src="${esc(p.champ.icon)}"></span>` : `<span class="slot${can && (!sel || now) ? ' now' : ''}"></span>`)
+           + `<div class="who"><div class="role">${esc(p.role_ko)} · <span class="player">${esc(p.player)}</span></div>`
+           + (p.champ ? `<div class="champ">${esc(p.champ.name)}</div>` + (p.warn ? `<div class="warn" title="${esc(p.warn_note)}">⚠ ${esc(p.warn)}</div>` : '') : `<div class="champ empty">${can ? (now ? '이 포지션에 픽' : '선택 전') : '선택 전'}</div>`)
+           + '</div></div>';
+    });
+    el.innerHTML = h;
+    el.querySelectorAll('.db-pick.can').forEach(row => row.onclick = () => {
+        root.dataset.sel = root.dataset.sel === row.dataset.role ? '' : row.dataset.role; drawAll(root);
+    });
+}
+function drawTop(root) {
+    const d = root._data, el = root.querySelector('.db-top'), pb = d.prob.blue;
+    let h = `<div class="db-prob"><div class="nums"><span class="b">블루 ${(pb * 100).toFixed(1)}%</span>`
+          + `<span style="font-weight:400;color:#667085;font-size:12px">예상 세트 승률</span>`
+          + `<span class="r">${((1 - pb) * 100).toFixed(1)}% 레드</span></div>`
+          + `<div class="bar"><span style="width:${pb * 100}%"></span><span style="width:${(1 - pb) * 100}%"></span></div></div>`;
+    h += `<p class="db-status">${d.status}</p>`;
+    if (d.recs && d.recs.length) {
+        h += `<div class="db-rec"><div class="t">💡 <b>${esc(d.rec_title)}</b> · 누르면 바로 ${d.active.action === 'ban' ? '밴' : '픽'}합니다</div><div class="list">`;
+        d.recs.forEach((r, i) => {
+            h += `<div class="c" data-i="${i}" title="${esc(r.note)}"><img src="${esc(r.icon)}"><div><div><b>${esc(r.name)}</b> `
+               + `<span class="g${r.gain < 0 ? ' neg' : ''}">${r.gain >= 0 ? '+' : ''}${r.gain.toFixed(1)}%p</span></div>`
+               + `<div class="sub">${esc(r.sub)}</div></div></div>`;
+        });
+        h += '</div></div>';
+    }
+    el.innerHTML = h;
+    el.querySelectorAll('.db-rec .c').forEach(c => c.onclick = () => {
+        const r = d.recs[+c.dataset.i]; root._send(r.id, d.active.action === 'pick' ? (root.dataset.sel || r.role) : '');
+    });
+}
+function drawGrid(root) {
+    const d = root._data, grid = root.querySelector('.cg');
+    root.querySelector('.cg-hint').textContent = d.hint || '';
+    const q = root.querySelector('input').value.trim().toLowerCase(), role = root.dataset.role;
+    root.querySelectorAll('.cg-bar button').forEach(b => b.classList.toggle('on', b.dataset.k === role));
+    grid.innerHTML = '';
+    if (!d.active) { grid.innerHTML = '<div class="cg-done">밴픽이 끝났습니다. 아래에서 단계별 승률 변화와 참고 기록을 확인하세요.</div>'; return; }
+    d.items.forEach(it => {
+        if (q && !(it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q))) return;
+        if (role !== 'all' && !it.roles.includes(role)) return;
+        const e = document.createElement('div'); e.className = it.state; e.title = it.note || it.name;
+        e.innerHTML = `<img src="${esc(it.icon)}" alt=""><span>${esc(it.name)}</span>`;
+        if (it.state !== 'used') e.onclick = () => root._send(it.id, root.dataset.sel);
+        grid.appendChild(e);
+    });
+}
+"""
 
-    검색어·포지션 필터는 브라우저 안에서만 바뀌어 입력할 때마다 앱이 다시 실행되지 않는다.
-    누른 챔피언 id를 돌려준다 (누르지 않았으면 None). used 상태는 누를 수 없다.
+
+def draft_board(data: dict, key: str):
+    """밴픽 화면 전체(블루 팀 | 예상 승률·추천·챔피언 고르기 | 레드 팀)를 한 컴포넌트로 그린다.
+
+    검색어·포지션 필터·픽 포지션 지정은 브라우저 안에서만 바뀌어 앱이 다시 실행되지 않는다.
+    챔피언(격자 또는 추천)을 누르면 "단계|챔피언|포지션" 문자열을 돌려준다 (누르지 않았으면 None).
     """
-    global _GRID
-    if _GRID is None:
-        _GRID = st.components.v2.component(
-            "lck_champion_grid",
-            css="""
-            .cg-bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
-            .cg-bar input { flex:1; min-width:160px; padding:6px 10px; border:1px solid #d0d5dd; border-radius:8px; font-size:14px; }
-            .cg-bar button { border:1px solid #d0d5dd; background:#fff; border-radius:16px; padding:4px 12px; font-size:13px; cursor:pointer; }
-            .cg-bar button.on { background:#C89B3C; border-color:#C89B3C; color:#fff; }
-            .cg-hint { font-size:12.5px; color:#667085; margin:0 0 6px; }
-            .cg { display:grid; grid-template-columns:repeat(auto-fill, minmax(64px, 1fr)); gap:6px; max-height:360px; overflow-y:auto; padding:2px; }
-            .cg div { text-align:center; cursor:pointer; border-radius:8px; padding:3px 0; font-size:11px; line-height:1.2; }
-            .cg div:hover { background:rgba(200,155,60,0.15); }
-            .cg img { width:46px; height:46px; border-radius:6px; display:block; margin:0 auto 2px; }
-            .cg div.dim img { filter:grayscale(1); opacity:0.55; }
-            .cg div.dim { color:#98a2b3; }
-            .cg div.used { cursor:not-allowed; } .cg div.used:hover { background:none; }
-            .cg div.used img { filter:grayscale(1); opacity:0.2; }
-            .cg div.used span { text-decoration:line-through; color:#c0c4cc; }
-            """,
-            js="""
-            export default function({ data, setTriggerValue, parentElement }) {
-                let root = parentElement.querySelector('.cg-root');
-                if (!root) {
-                    root = document.createElement('div'); root.className = 'cg-root';
-                    root.innerHTML = '<div class="cg-bar"><input type="search" placeholder="챔피언 검색 (한글·영문)"></div><p class="cg-hint"></p><div class="cg"></div>';
-                    parentElement.appendChild(root);
-                    root.dataset.role = 'all';
-                    root.querySelector('input').addEventListener('input', () => draw(root));
-                }
-                root._data = data;
-                const bar = root.querySelector('.cg-bar');
-                if (!bar.querySelector('button')) {
-                    data.roles.forEach(([k, label]) => {
-                        const b = document.createElement('button'); b.textContent = label; b.dataset.k = k;
-                        b.onclick = () => { root.dataset.role = k; draw(root); };
-                        bar.appendChild(b);
-                    });
-                }
-                root._click = (id) => setTriggerValue('clicked', id);
-                root.querySelector('.cg-hint').textContent = data.hint || '';
-                draw(root);
-            }
-            function draw(root) {
-                const data = root._data, q = root.querySelector('input').value.trim().toLowerCase(), role = root.dataset.role;
-                root.querySelectorAll('.cg-bar button').forEach(b => b.classList.toggle('on', b.dataset.k === role));
-                const grid = root.querySelector('.cg'); grid.innerHTML = '';
-                data.items.forEach(it => {
-                    if (q && !(it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q))) return;
-                    if (role !== 'all' && !it.roles.includes(role)) return;
-                    const d = document.createElement('div'); d.className = it.state; d.title = it.note || it.name;
-                    d.innerHTML = `<img src="${it.icon}" alt=""><span>${it.name}</span>`;
-                    if (it.state !== 'used') d.onclick = () => root._click(it.id);
-                    grid.appendChild(d);
-                });
-            }""")
-    result = _GRID(data={"items": items, "roles": ROLE_FILTER, "hint": hint}, key=key,
-                   on_clicked_change=lambda: None)
+    global _BOARD
+    if _BOARD is None:
+        _BOARD = st.components.v2.component("lck_draft_board", css=_BOARD_CSS, js=_BOARD_JS)
+    result = _BOARD(data={**data, "roles": ROLE_FILTER}, key=key, on_clicked_change=lambda: None)
     return getattr(result, "clicked", None)

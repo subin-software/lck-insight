@@ -9,7 +9,8 @@ from utils.data_loader import has_data, load_champions
 from utils.model import (FEATURES, TEST_FROM, champ_pool, contributions, current_roster, era_roster,
                          era_state, era_teams, era_years, evaluate, final_model, importances, player_champ,
                          predict, predict_era, series_prob, signature_champs, team_state)
-from utils.draft import (DRAFT_ORDER, ROLES, Side, auto_role, board, champion_grid, era_champs, main_roles,
+from utils.draft import (DRAFT_ORDER, FLAG_KO, ROLES, Side, auto_role, board, draft_board, era_champs, main_roles,
+                         meta_year_of, pick_flags,
                          projected, recommend, references, timeline)
 from utils.teams import ROLE_KO, ROLE_ORDER, display_name, team_games, team_info
 
@@ -277,171 +278,166 @@ def render_draft(sel: dict) -> None:
     done = n >= len(DRAFT_ORDER)
     bd = board(steps)
 
-    top, grid_box, bottom = st.container(), st.container(), st.container()
+    # ---- 진행 상황·되돌리기
+    b1, b2, b3 = st.columns([6, 1.2, 1.2], vertical_alignment="center")
+    if done:
+        b1.success("밴픽 완료! 아래는 최종 조합의 예상 승률입니다.")
+    else:
+        b1.markdown(f"**{n + 1} / {len(DRAFT_ORDER)} · {phase_name(n)}**")
+    if b2.button("↩ 되돌리기", disabled=n == 0, width="stretch", key="bp_undo"):
+        steps.pop()
+        st.rerun()
+    if b3.button("⟲ 처음부터", disabled=n == 0, width="stretch", key="bp_reset"):
+        steps.clear()
+        st.rerun()
 
-    # ---- 챔피언 고르기 (누르면 한 단계 진행)
-    with grid_box:
-        if not done:
-            side, action = DRAFT_ORDER[n]
-            actor = blue if side == "blue" else red
-            meta_of_actor = meta_year if meta_year is not None else actor.year
-            known = era_champs(meta_of_actor)
-            role_choice = None
-            if action == "pick":
-                open_roles = [r for r in ROLES if r not in bd[side]["picks"]]
-                labels = ["자동"] + [f"{ROLE_KO[r]} · {display_name(actor.roster[r]) if r in actor.roster else '?'}"
-                                    for r in open_roles]
-                pick_label = st.segmented_control("이번 픽 포지션", labels, default="자동", key=f"bp_role_{n}",
-                                                  help="자동: 그 챔피언이 가장 많이 쓰인 포지션 중 빈 곳에 배정")
-                if pick_label and pick_label != "자동":
-                    role_choice = open_roles[labels.index(pick_label) - 1]
-            roles = main_roles()
-            items = []
-            for c in champs.sort_values("name_ko")["champion"]:
-                state, note = "ok", name_ko.get(c, c)
-                if c in bd["used"]:
-                    state, note = "used", f"{name_ko.get(c, c)} (이미 밴·픽됨)"
-                elif c not in known:
-                    state = "dim"
-                    note = (f"{name_ko.get(c, c)}: {meta_of_actor}년까지 프로 경기 기록 없음 (고를 수는 있음)"
-                            if meta_of_actor else f"{name_ko.get(c, c)}: 프로 경기 기록 없음")
-                items.append({"id": c, "name": name_ko.get(c, c), "icon": icon.get(c, ""),
-                              "roles": roles.get(c, []), "state": state, "note": note})
-            hint = (f"{SIDE_KO[side]} {actor.label}의 {'밴' if action == 'ban' else '픽'} 차례입니다. "
-                    "회색은 그 시대 프로 경기 기록이 없는 챔피언입니다.")
-            clicked = champion_grid(items, key="bp_grid", hint=hint)
-            if clicked and clicked not in bd["used"]:
-                role = None
+    # ---- 밴픽 화면: 블루 팀 | 예상 승률·추천·챔피언 고르기 | 레드 팀
+    def ch(c):
+        return {"icon": icon.get(c, ""), "name": name_ko.get(c, c)} if c else None
+
+    def warning(c, r, year):
+        flags = pick_flags(c, r, year) if c else []
+        notes = {"role": f"{name_ko.get(c, c)}은(는) 프로 경기에서 {ROLE_KO[r]}로 거의 쓰이지 않았습니다",
+                 "meta": f"{name_ko.get(c, c)}은(는) {year - 1}~{year}년 프로 경기에 나오지 않았습니다"}
+        return " · ".join(FLAG_KO[f] for f in flags), ". ".join(notes[f] for f in flags) + (
+            " → 예상 승률을 낮춰 계산합니다" if flags else "")
+
+    def panel(key, team: Side):
+        logo = info.at[team.team, "logo"] if team.team in info.index else None
+        year = meta_year_of(team, meta_year)
+        picks = []
+        for r in ROLES:
+            c = bd[key]["picks"].get(r)
+            warn, note = warning(c, r, year)
+            picks.append({"role": r, "role_ko": ROLE_KO[r], "player": display_name(team.roster[r]) if r in team.roster else "?",
+                          "champ": ch(c), "warn": warn, "warn_note": note})
+        return {"label": team.label, "logo": logo if isinstance(logo, str) else "", "side_ko": SIDE_KO[key][2:],
+                "bans": [ch(c) for c in bd[key]["bans"]] + [None] * (5 - len(bd[key]["bans"])), "picks": picks}
+
+    tl = timeline(A, B, a_blue, steps, meta_year)
+    p_proj, p_fixed = projected(A, B, a_blue, steps, meta_year)
+    data = {"step": n, "blue": panel("blue", blue), "red": panel("red", red),
+            "prob": {"blue": p_proj if a_blue else 1 - p_proj}, "active": None, "items": [], "recs": [],
+            "status": "", "hint": "", "rec_title": ""}
+    if not done:
+        side, action = DRAFT_ORDER[n]
+        actor = blue if side == "blue" else red
+        act_ko = "밴" if action == "ban" else "픽"
+        open_roles = [r for r in ROLES if r not in bd[side]["picks"]]
+        meta_of_actor = meta_year if meta_year is not None else actor.year
+        known = era_champs(meta_of_actor)
+        roles = main_roles()
+        items = []
+        for c in champs.sort_values("name_ko")["champion"]:
+            state, note = "ok", name_ko.get(c, c)
+            if c in bd["used"]:
+                state, note = "used", f"{name_ko.get(c, c)} (이미 밴·픽됨)"
+            elif c not in known:
+                state = "dim"
+                note = (f"{name_ko.get(c, c)}: {meta_of_actor}년까지 프로 경기 기록 없음 (고를 수는 있음)"
+                        if meta_of_actor else f"{name_ko.get(c, c)}: 프로 경기 기록 없음")
+            items.append({"id": c, "name": name_ko.get(c, c), "icon": icon.get(c, ""),
+                          "roles": roles.get(c, []), "state": state, "note": note})
+        rec = recommend(A, B, a_blue, steps, meta_year)
+        recs = [] if rec.empty else [
+            {"id": r.champ, "name": name_ko.get(r.champ, r.champ), "icon": icon.get(r.champ, ""), "role": r.role,
+             "gain": float(r.gain * 100),
+             "sub": f"{ROLE_KO[r.role]} {display_name(r.player)}",
+             "note": (f"{display_name(r.player)}의 {name_ko.get(r.champ, r.champ)}: 경험 {r.games:.0f}판, "
+                      f"숙련도 {r.mastery:.0%}" + (" (상대 선수의 주력 챔피언)" if action == "ban" else ""))}
+            for r in rec.itertuples()]
+        data.update(
+            active={"side": side, "action": action, "open_roles": open_roles}, items=items, recs=recs,
+            status=f"<b class='{side}'>{SIDE_KO[side][2:]} {actor.label}</b>의 <b>{act_ko}</b> 차례",
+            rec_title=(f"추천 밴 (상대 주력 챔피언 중 막으면 {actor.label} 승률이 가장 오르는 순)" if action == "ban"
+                       else f"추천 픽 ({actor.label} 선수들의 주력 챔피언 중 승률이 가장 오르는 순)"),
+            hint=("회색은 그 시대 프로 경기 기록이 없는 챔피언입니다."
+                  + (" 픽 포지션은 자동으로 정해지며, 왼쪽·오른쪽의 빈 칸을 눌러 직접 지정할 수 있습니다. "
+                     "그 포지션에서 거의 안 쓰인 챔피언이나 메타 밖 챔피언을 픽하면 ⚠ 표시와 함께 승률이 내려갑니다."
+                     if action == "pick" else "")))
+        clicked = draft_board(data, key="bp_board")
+        if clicked:
+            step_s, champ_id, role = (clicked.split("|") + ["", "", ""])[:3]
+            if step_s == str(n) and champ_id and champ_id not in bd["used"]:
                 if action == "pick":
-                    role = role_choice or auto_role(clicked, open_roles)
-                steps.append({"side": side, "action": action, "champ": clicked, "role": role})
+                    role = role if role in open_roles else auto_role(champ_id, open_roles)
+                steps.append({"side": side, "action": action, "champ": champ_id,
+                              "role": role if action == "pick" else None})
                 st.rerun()
+    else:
+        draft_board(data, key="bp_board")
 
-    # ---- 진행 상황·보드·예상 승률
-    with top:
-        b1, b2, b3 = st.columns([6, 1.2, 1.2], vertical_alignment="center")
-        if done:
-            b1.success("밴픽 완료! 아래는 최종 조합의 예상 승률입니다.")
-        else:
-            side, action = DRAFT_ORDER[n]
-            actor = blue if side == "blue" else red
-            b1.markdown(f"**{n + 1} / {len(DRAFT_ORDER)} · {phase_name(n)}** — {SIDE_KO[side]} **{actor.label}**의 "
-                        f"**{'밴' if action == 'ban' else '픽'}** 차례")
-        if b2.button("↩ 되돌리기", disabled=n == 0, width="stretch", key="bp_undo"):
-            steps.pop()
-            st.rerun()
-        if b3.button("⟲ 처음부터", disabled=n == 0, width="stretch", key="bp_reset"):
-            steps.clear()
-            st.rerun()
+    # ---- 예상 승률 자세히
+    delta = (tl[-1] - tl[-2]) * 100 if len(tl) > 1 else None
+    m = st.columns(3)
+    m[0].metric(f"{A.label} 예상 세트 승률", f"{p_proj:.1%}",
+                f"{delta:+.1f}%p (방금 선택)" if delta is not None else None, border=True,
+                help="아직 고르지 않은 포지션은 그 선수가 남은 주력 챔피언을 고른다고 보고 계산한 승률. "
+                     "⚠ 포지션 불일치 픽은 약 12%p, 메타 밖 픽은 약 5%p 낮춰 계산합니다(규칙 보정, 아래 설명 참고)")
+    m[1].metric("확정된 픽만 반영", f"{p_fixed:.1%}", border=True,
+                help="고른 챔피언만 반영하고, 빈 포지션은 '보통 선수' 값으로 계산한 승률")
+    m[2].metric("5판 3선승(Bo5) 예상", f"{series_prob(p_proj, 5):.1%}", border=True)
 
-        def chip(c, size=34, faded=False):
-            if not c:
-                return (f"<span style='display:inline-block;width:{size}px;height:{size}px;border-radius:6px;"
-                        f"border:1px dashed #d0d5dd;margin-right:4px'></span>")
-            style = "filter:grayscale(1);opacity:0.6;" if faded else ""
-            return (f"<img src='{icon.get(c, '')}' title='{name_ko.get(c, c)}' style='width:{size}px;height:{size}px;"
-                    f"border-radius:6px;margin-right:4px;{style}'>")
-
-        def side_html(key, team: Side):
-            color = "#3B82F6" if key == "blue" else "#EF4444"
-            bans = bd[key]["bans"] + [None] * (5 - len(bd[key]["bans"]))
-            rows = ""
-            for r in ROLES:
-                c = bd[key]["picks"].get(r)
-                player = display_name(team.roster[r]) if r in team.roster else "?"
-                champ_txt = (f"{chip(c, 40)}<b>{name_ko.get(c, c)}</b>" if c
-                             else f"{chip(None, 40)}<span style='color:#98a2b3'>선택 전</span>")
-                rows += (f"<div style='display:flex;align-items:center;gap:8px;padding:4px 0;"
-                         f"border-top:1px solid rgba(128,128,128,0.15)'><span style='width:44px;color:#667085;"
-                         f"font-size:0.8rem'>{ROLE_KO[r]}</span><span style='width:110px;font-size:0.85rem'>{player}</span>"
-                         f"{champ_txt}</div>")
-            return (f"<div style='border:1px solid rgba(128,128,128,0.25);border-top:4px solid {color};"
-                    f"border-radius:10px;padding:10px 12px'><div style='display:flex;align-items:center;gap:8px'>"
-                    f"{logo_html(team.team, 30).replace('height:48px', 'height:34px')}<b>{team.label}</b>"
-                    f"<span style='margin-left:auto;color:{color};font-size:0.85rem'>{SIDE_KO[key]}</span></div>"
-                    f"<div style='margin:6px 0 4px;font-size:0.75rem;color:#667085'>밴</div>"
-                    f"<div>{''.join(chip(c, 30, True) for c in bans)}</div>{rows}</div>")
-
-        l, r = st.columns(2)
-        l.markdown(side_html("blue", blue), unsafe_allow_html=True)
-        r.markdown(side_html("red", red), unsafe_allow_html=True)
-
-        tl = timeline(A, B, a_blue, steps, meta_year)
-        p_proj, p_fixed = projected(A, B, a_blue, steps, meta_year)
-        delta = (tl[-1] - tl[-2]) * 100 if len(tl) > 1 else None
-        m = st.columns(3)
-        m[0].metric(f"{A.label} 예상 세트 승률", f"{p_proj:.1%}",
-                    f"{delta:+.1f}%p (방금 선택)" if delta is not None else None, border=True,
-                    help="아직 고르지 않은 포지션은 그 선수가 남은 주력 챔피언을 고른다고 보고 계산한 승률")
-        m[1].metric("확정된 픽만 반영", f"{p_fixed:.1%}", border=True,
-                    help="고른 챔피언만 반영하고, 빈 포지션은 '보통 선수' 값으로 계산한 승률")
-        m[2].metric("5판 3선승(Bo5) 예상", f"{series_prob(p_proj, 5):.1%}", border=True)
-
-        labels = ["시작"] + [f"{i + 1}. {SIDE_KO[s['side']][2:]} {'밴' if s['action'] == 'ban' else '픽'} "
-                            f"{name_ko.get(s['champ'], s['champ'])}" for i, s in enumerate(steps)]
-        fig = go.Figure()
-        fig.add_scatter(x=list(range(len(tl))), y=tl, mode="lines+markers", line=dict(color=A_COLOR, width=3),
-                        hovertext=labels, hoverinfo="text+y", name=A.label)
-        fig.add_hline(y=0.5, line_dash="dot", line_color="gray")
-        fig.update_layout(height=230, margin=dict(t=30, b=10, l=10, r=10), showlegend=False,
-                          title=dict(text=f"단계별 {A.label} 예상 승률", font_size=14),
-                          yaxis=dict(tickformat=".0%", range=[min(tl + [0.45]) - 0.02, max(tl + [0.55]) + 0.02]),
-                          xaxis=dict(title="밴픽 단계", range=[-0.5, len(DRAFT_ORDER) + 0.5], dtick=2))
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-
-        if not done:
-            side, action = DRAFT_ORDER[n]
-            actor = blue if side == "blue" else red
-            rec = recommend(A, B, a_blue, steps, meta_year)
-            st.markdown(f"**💡 {actor.label}에게 추천하는 {'밴' if action == 'ban' else '픽'}** "
-                        f"<span style='color:#667085;font-size:0.85rem'>("
-                        + ("상대 선수들의 주력 챔피언 중, 막았을 때 우리 예상 승률이 가장 많이 오르는 순"
-                           if action == "ban" else "우리 선수들의 주력 챔피언 중, 골랐을 때 예상 승률이 가장 많이 오르는 순")
-                        + ")</span>", unsafe_allow_html=True)
-            if rec.empty:
-                st.caption("추천할 후보가 없습니다 (선수 기록 부족).")
-            else:
-                st.dataframe(pd.DataFrame({
-                    "아이콘": rec["champ"].map(icon), "챔피언": rec["champ"].map(lambda c: name_ko.get(c, c)),
-                    "포지션": rec["role"].map(ROLE_KO), "선수": rec["player"].map(display_name),
-                    "선수 경험": rec["games"], "선수 숙련도": rec["mastery"], "예상 승률 변화": rec["gain"] * 100}),
-                    hide_index=True, width="stretch", column_config={
-                        "아이콘": st.column_config.ImageColumn(" ", width="small"),
-                        "선수 경험": st.column_config.NumberColumn(format="%.0f판", help="시간 가중 경기 수"),
-                        "선수 숙련도": st.column_config.NumberColumn(format="percent"),
-                        "예상 승률 변화": st.column_config.NumberColumn(format="%+.1f%%p",
-                                                                   help="차례인 팀 입장의 예상 승률 변화")})
+    labels = ["시작"] + [f"{i + 1}. {SIDE_KO[s['side']][2:]} {'밴' if s['action'] == 'ban' else '픽'} "
+                        f"{name_ko.get(s['champ'], s['champ'])}" for i, s in enumerate(steps)]
+    fig = go.Figure()
+    fig.add_scatter(x=list(range(len(tl))), y=tl, mode="lines+markers", line=dict(color=A_COLOR, width=3),
+                    hovertext=labels, hoverinfo="text+y", name=A.label)
+    fig.add_hline(y=0.5, line_dash="dot", line_color="gray")
+    fig.update_layout(height=230, margin=dict(t=30, b=10, l=10, r=10), showlegend=False,
+                      title=dict(text=f"단계별 {A.label} 예상 승률", font_size=14),
+                      yaxis=dict(tickformat=".0%", range=[min(tl + [0.45]) - 0.02, max(tl + [0.55]) + 0.02]),
+                      xaxis=dict(title="밴픽 단계", range=[-0.5, len(DRAFT_ORDER) + 0.5], dtick=2))
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
     # ---- 참고 기록 (모델에는 쓰지 않음)
-    with bottom:
-        lanes, duos = references(steps, a_blue)
-        with st.expander("📚 참고 기록: 맞라인 상대 전적 · 함께 쓴 조합 (승률 계산에는 쓰지 않음)",
-                         expanded=bool(len(lanes) or len(duos))):
-            st.caption("2016년 이후 LCK·국제전 전체 기록을 모은 전적입니다. 상성·시너지를 예측 모델에 넣어 시험했지만 "
-                       "무작위로 섞은 대조군보다 나아지지 않아 승률 계산에는 넣지 않았고, 참고용으로만 보여 줍니다.")
+    lanes, duos = references(steps, a_blue)
+    with st.expander("⚠ 포지션 불일치 · 메타 밖 픽 보정이란?"):
+        st.markdown(
+            "- **포지션 불일치**: 2016년 이후 LCK·국제전에서 그 챔피언이 그 포지션으로 쓰인 비율이 5% 미만인 픽 "
+            "(예: 미드를 이미 픽했는데 미드 전용 챔피언을 또 골라 서포터에 들어간 경우). 50% 근처에서 약 **12%p** 낮춥니다.\n"
+            "- **메타 밖**: 메타 기준 연도와 그 전년도 프로 경기에 한 번도 나오지 않은 챔피언. 약 **5%p** 낮춥니다.\n"
+            "- 실제 프로 경기에서는 이런 픽이 준비된 전략일 때만 나와 오히려 승률이 50%를 조금 넘습니다"
+            "(포지션 비율 5% 미만 1,383건 52.4%, 최근 1년 0판 472건 52.1%). 그래서 예측 모델은 이런 픽을 벌할 수 없고, "
+            "준비 없이 아무 챔피언이나 고를 수 있는 시뮬레이터에서만 **규칙으로** 보정합니다. 보정 크기는 데이터가 아니라 "
+            "판단으로 정한 값이며, 모델 성능 평가에는 들어가지 않습니다.\n"
+            "- 밴에는 보정이 없습니다. 상대 선수의 주력 챔피언이 아닌 챔피언을 밴하면 승률이 거의 바뀌지 않습니다.")
 
-            def record(w, n):
-                return f"{w}승 {n - w}패 ({w / n:.0%})" if n else "기록 없음"
+    with st.expander("📚 참고 기록: 맞라인 상대 전적 · 함께 쓴 조합 (승률 계산에는 쓰지 않음)",
+                     expanded=bool(len(lanes) or len(duos))):
+        st.caption("2016년 이후 LCK·국제전 전체 기록을 모은 전적입니다. 상성·시너지를 예측 모델에 넣어 시험했지만 "
+                   "무작위로 섞은 대조군보다 나아지지 않아 승률 계산에는 넣지 않았고, 참고용으로만 보여 줍니다.")
 
-            if len(lanes):
-                st.markdown("**맞라인 상대 전적** (A팀 챔피언 기준)")
-                st.dataframe(pd.DataFrame({
-                    "포지션": lanes["role"].map(ROLE_KO),
-                    A.label: lanes["a"].map(lambda c: name_ko.get(c, c)),
-                    B.label: lanes["b"].map(lambda c: name_ko.get(c, c)),
-                    "전적": [record(w, n) for w, n in zip(lanes["w"], lanes["n"])]}), hide_index=True, width="stretch")
-            if len(duos):
-                st.markdown("**함께 쓴 조합 전적** (바텀 듀오 · 정글-미드 · 정글-탑)")
-                st.dataframe(pd.DataFrame({
-                    "팀": duos["team"].map({"A": A.label, "B": B.label}),
-                    "조합": [f"{ROLE_KO[r1]} {name_ko.get(c1, c1)} + {ROLE_KO[r2]} {name_ko.get(c2, c2)}"
-                           for r1, c1, r2, c2 in zip(duos["r1"], duos["c1"], duos["r2"], duos["c2"])],
-                    "전적": [record(w, n) for w, n in zip(duos["w"], duos["n"])]}), hide_index=True, width="stretch")
-            if not len(lanes) and not len(duos):
-                st.caption("같은 포지션끼리, 또는 한 팀의 듀오가 모두 픽되면 여기에 전적이 나타납니다.")
+        def record(w, n):
+            return f"{w}승 {n - w}패 ({w / n:.0%})" if n else "기록 없음"
+
+        if len(lanes):
+            st.markdown("**맞라인 상대 전적** (A팀 챔피언 기준)")
+            st.dataframe(pd.DataFrame({
+                "포지션": lanes["role"].map(ROLE_KO),
+                A.label: lanes["a"].map(lambda c: name_ko.get(c, c)),
+                B.label: lanes["b"].map(lambda c: name_ko.get(c, c)),
+                "전적": [record(w, n) for w, n in zip(lanes["w"], lanes["n"])]}), hide_index=True, width="stretch")
+        if len(duos):
+            st.markdown("**함께 쓴 조합 전적** (바텀 듀오 · 정글-미드 · 정글-탑)")
+            st.dataframe(pd.DataFrame({
+                "팀": duos["team"].map({"A": A.label, "B": B.label}),
+                "조합": [f"{ROLE_KO[r1]} {name_ko.get(c1, c1)} + {ROLE_KO[r2]} {name_ko.get(c2, c2)}"
+                       for r1, c1, r2, c2 in zip(duos["r1"], duos["c1"], duos["r2"], duos["c2"])],
+                "전적": [record(w, n) for w, n in zip(duos["w"], duos["n"])]}), hide_index=True, width="stretch")
+        if not len(lanes) and not len(duos):
+            st.caption("같은 포지션끼리, 또는 한 팀의 듀오가 모두 픽되면 여기에 전적이 나타납니다.")
 
 
 with tab_draft:
+    acc = report["models"][best_name]["정확도"]
+    st.warning(
+        f"**⚠️ 참고용 시뮬레이션입니다. 실제 결과와 다를 수 있습니다.**  \n"
+        f"예상 승률은 {TEST_FROM.year - 1}년까지의 LCK·국제전 {report['n_train']:,}세트로 학습한 승부 예측 모델"
+        f"(이후 경기로 평가한 정확도 약 {acc:.0%})이 **팀 실력(Elo·최근 흐름), 진영, 고른 챔피언의 그 시대 승률, "
+        f"선수의 그 챔피언 숙련도·경험**으로 계산한 값입니다. 아직 고르지 않은 포지션은 선수가 주력 챔피언을 고른다고 "
+        f"가정하고, 포지션 불일치·메타 밖 픽은 데이터가 아닌 **규칙으로** 승률을 낮춥니다. 맞라인 상성·조합 시너지, "
+        f"패치 변화, 선수 컨디션·전략 준비는 반영하지 않으며, 시대가 다른 팀의 대결은 실제로 검증할 수 없는 가상 대결입니다.")
     st.caption("공식 대회 순서(밴 6 → 픽 6 → 밴 4 → 픽 4)대로 챔피언을 고르면, 고를 때마다 예상 승률이 바뀝니다. "
                "아직 고르지 않은 포지션은 그 선수가 **남은 주력 챔피언**을 고른다고 보고 계산하므로, "
                "상대 선수의 주력 챔피언을 밴하면 확률이 움직입니다.")
