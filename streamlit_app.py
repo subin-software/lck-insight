@@ -13,7 +13,7 @@ import streamlit as st
 # ImportError가 날 수 있다. 이 파일은 페이지를 열 때마다 다시 실행되므로, 여기서 utils 파일이 바뀌었는지
 # 확인하고 바뀌었으면 의존 순서대로 다시 불러온다 (앱 재시작 없이 새 코드 반영).
 UTILS_ORDER = ["data_loader", "champions", "teams", "players", "model", "meta", "international", "bracket", "match_view",
-               "tournaments", "report", "placeholder"]
+               "tournaments", "report"]
 
 
 def reload_changed_utils() -> None:
@@ -41,6 +41,7 @@ def clear_cache_if_data_changed() -> None:
     sig = {f: os.path.getmtime(os.path.join(base, f)) for f in os.listdir(base)} if os.path.isdir(base) else {}
     if getattr(utils, "_data_mtimes", None) != sig:     # 처음 실행 때도 비운다 (이전 코드가 남긴 캐시 정리)
         st.cache_data.clear()
+        st.cache_resource.clear()                        # 승부 예측 모델·Elo도 새 경기로 다시 학습
     utils._data_mtimes = sig
 
 

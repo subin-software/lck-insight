@@ -1,0 +1,26 @@
+name: Keep app awake
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"  # 6시간마다 (Streamlit Cloud는 방문이 없으면 앱을 재운다)
+  workflow_dispatch:        # Actions 탭에서 수동 실행도 가능
+
+permissions:
+  contents: read
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest   # 크롬이 미리 설치되어 있다
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Selenium
+        run: pip install selenium
+
+      - name: Visit the app (wake it if asleep)
+        run: python keep_awake.py https://lck-insight.streamlit.app
