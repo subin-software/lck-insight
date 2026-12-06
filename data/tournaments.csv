@@ -3,13 +3,17 @@ page,name,league,year,split,date_start,date_end,is_qualifier,league_short,scope
 LCL/2022 Season/Spring Playoffs,LCL 2022 Spring Playoffs,LoL Continental League,2022,Spring,,,0,LCL,FOREIGN
 LCL/2022 Season/Summer Playoffs,LCL 2022 Summer Playoffs,LoL Continental League,2022,Summer,,,0,LCL,FOREIGN
 LCL/2022 Season/Summer Season,LCL 2022 Summer,LoL Continental League,2022,Summer,,,0,LCL,FOREIGN
-2027 Mid-Season Invitational,MSI 2027,Mid-Season Invitational,2027,,,,0,MSI,INTL
 2028 First Stand,First Stand 2028,First Stand,2028,,,,0,First Stand,INTL
 2027 First Stand: All In,First Stand: All In 2027,First Stand,2027,,,,0,First Stand,INTL
 LEC/2027 Season/Summer Playoffs,LEC 2027 Summer Playoffs,LoL EMEA Championship,2027,Summer,,,0,LEC,FOREIGN
 LEC/2027 Season/Summer Season,LEC 2027 Summer,LoL EMEA Championship,2027,Summer,,,0,LEC,FOREIGN
 LEC/2027 Season/Spring Playoffs,LEC 2027 Spring Playoffs,LoL EMEA Championship,2027,Spring,,,0,LEC,FOREIGN
 LEC/2027 Season/Spring Season,LEC 2027 Spring,LoL EMEA Championship,2027,Spring,,,0,LEC,FOREIGN
+LPL/2027 Season/Spring Placements,LPL 2027 Spring Placements,Tencent LoL Pro League,2027,Spring,,,0,LPL,FOREIGN
+2027 Mid-Season Invitational,MSI 2027,Mid-Season Invitational,2027,,,,0,MSI,INTL
+LPL/2027 Season/Spring Playoffs,LPL 2027 Spring Playoffs,Tencent LoL Pro League,2027,Spring,,,0,LPL,FOREIGN
+LPL/2027 Season/Spring Season,LPL 2027 Spring,Tencent LoL Pro League,2027,Spring,,,0,LPL,FOREIGN
+LPL/2027 Season/League Cup,LPL 2027 League Cup,Tencent LoL Pro League,2027,League Cup,,,0,LPL,FOREIGN
 Season 1 World Championship,Worlds Season 1,World Championship,2011,,2011-06-18,2011-06-20,0,Worlds,INTL
 Season 2 World Championship,Worlds Season 2,World Championship,2012,,2012-10-04,2012-10-13,0,Worlds,INTL
 NA LCS/Season 3/Spring Season,NA LCS 2013 Spring,North America League Championship Series,2013,Spring,2013-02-07,2013-04-19,0,NA LCS,FOREIGN
@@ -548,13 +552,13 @@ LPL/2025 Season/Split 2 Placements,LPL 2025 Split 2 Placements,Tencent LoL Pro L
 LEC/2025 Season/Spring Season,LEC 2025 Spring,LoL EMEA Championship,2025,Spring,2025-03-29,2025-05-13,0,LEC,FOREIGN
 LCK/2025 Season/Rounds 1-2,LCK 2025 Rounds 1-2,LoL Champions Korea,2025,Rounds 1-2,2025-04-02,2025-06-04,0,LCK,LCK
 LTA North/2025 Season/Split 2,LTA North 2025 Split 2,League of Legends Championship of The Americas North,2025,Split 2,2025-04-05,2025-05-18,0,LTA North,FOREIGN
-LPL/2025 Season/Split 2,LPL 2025 Split 2,Tencent LoL Pro League,2025,Split 2,2025-04-05,2025-05-22,0,LPL,FOREIGN
 LTA South/2025 Season/Split 2,LTA South 2025 Split 2,League of Legends Championship of The Americas South,2025,Split 2,2025-04-05,2025-05-18,0,LTA South,FOREIGN
+LPL/2025 Season/Split 2,LPL 2025 Split 2,Tencent LoL Pro League,2025,Split 2,2025-04-05,2025-05-22,0,LPL,FOREIGN
 LCP/2025 Season/Mid Season,LCP 2025 Mid Season,League of Legends Championship Pacific,2025,Split 2,2025-04-19,2025-05-25,0,LCP,FOREIGN
 LTA South/2025 Season/Split 2 Playoffs,LTA South 2025 Split 2 Playoffs,League of Legends Championship of The Americas South,2025,Split 2,2025-05-24,2025-06-15,0,LTA South,FOREIGN
-LPL/2025 Season/Split 2 Playoffs,LPL 2025 Split 2 Playoffs,Tencent LoL Pro League,2025,Split 2,2025-05-24,2025-06-14,0,LPL,FOREIGN
 LTA North/2025 Season/Split 2 Playoffs,LTA North 2025 Split 2 Playoffs,League of Legends Championship of The Americas North,2025,Split 2,2025-05-24,2025-06-15,0,LTA North,FOREIGN
 LEC/2025 Season/Spring Playoffs,LEC 2025 Spring Playoffs,LoL EMEA Championship,2025,Spring,2025-05-24,2025-06-08,0,LEC,FOREIGN
+LPL/2025 Season/Split 2 Playoffs,LPL 2025 Split 2 Playoffs,Tencent LoL Pro League,2025,Split 2,2025-05-24,2025-06-14,0,LPL,FOREIGN
 LCP/2025 Season/Mid Season Qualifying Series,LCP 2025 Mid Season Qualifying Series,League of Legends Championship Pacific,2025,Split 2,2025-05-30,2025-06-08,0,LCP,FOREIGN
 LCK/2025 Season/Road to MSI,LCK 2025 Road to MSI,LoL Champions Korea,2025,Rounds 1-2,2025-06-07,2025-06-15,0,LCK,LCK
 2025 Mid-Season Invitational,MSI 2025,Mid-Season Invitational,2025,,2025-06-27,2025-07-12,0,MSI,INTL
@@ -586,14 +590,14 @@ LEC/2026 Season/Versus Playoffs,LEC 2026 Versus Playoffs,LoL EMEA Championship,2
 LEC/2026 Season/Spring Season,LEC 2026 Spring,LoL EMEA Championship,2026,Spring,2026-03-28,2026-05-10,0,LEC,FOREIGN
 CBLOL/2026 Season/Split 1,CBLOL 2026 Split 1,Circuit Brazilian League of Legends,2026,Split 1,2026-03-28,2026-05-03,0,CBLOL,FOREIGN
 LCK/2026 Season/Rounds 1-2,LCK 2026 Rounds 1-2,LoL Champions Korea,2026,Rounds 1-2,2026-04-01,2026-05-31,0,LCK,LCK
-LPL/2026 Season/Split 2,LPL 2026 Split 2,Tencent LoL Pro League,2026,Split 2,2026-04-04,2026-05-17,0,LPL,FOREIGN
 LCS/2026 Season/Spring Season,LCS 2026 Spring,League of Legends Championship Series,2026,Spring,2026-04-04,2026-05-17,0,LCS,FOREIGN
 LCP/2026 Season/Split 2,LCP 2026 Split 2,League of Legends Championship Pacific,2026,Split 2,2026-04-04,2026-05-17,0,LCP,FOREIGN
+LPL/2026 Season/Split 2,LPL 2026 Split 2,Tencent LoL Pro League,2026,Split 2,2026-04-04,2026-05-17,0,LPL,FOREIGN
 CBLOL/2026 Season/Split 1 Playoffs,CBLOL 2026 Split 1 Playoffs,Circuit Brazilian League of Legends,2026,Split 1,2026-05-09,2026-06-06,0,CBLOL,FOREIGN
 LEC/2026 Season/Spring Playoffs,LEC 2026 Spring Playoffs,LoL EMEA Championship,2026,Spring,2026-05-23,2026-06-07,0,LEC,FOREIGN
-LPL/2026 Season/Split 2 Playoffs,LPL 2026 Split 2 Playoffs,Tencent LoL Pro League,2026,Split 2,2026-05-23,2026-06-14,0,LPL,FOREIGN
 LCS/2026 Season/Spring Playoffs,LCS 2026 Spring Playoffs,League of Legends Championship Series,2026,Spring,2026-05-23,2026-06-14,0,LCS,FOREIGN
 LCP/2026 Season/Split 2 Playoffs,LCP 2026 Split 2 Playoffs,League of Legends Championship Pacific,2026,Split 2,2026-05-23,2026-06-07,0,LCP,FOREIGN
+LPL/2026 Season/Split 2 Playoffs,LPL 2026 Split 2 Playoffs,Tencent LoL Pro League,2026,Split 2,2026-05-23,2026-06-14,0,LPL,FOREIGN
 LCK/2026 Season/Road to MSI,LCK 2026 Road to MSI,LoL Champions Korea,2026,Rounds 1-2,2026-06-06,2026-06-14,0,LCK,LCK
 2026 Mid-Season Invitational,MSI 2026,Mid-Season Invitational,2026,,2026-06-28,2026-07-12,0,MSI,INTL
 Esports World Cup 2026,Esports World Cup 2026,Esports World Cup,2026,,2026-07-15,2026-07-19,0,EWC,INTL
