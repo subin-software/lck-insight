@@ -128,7 +128,8 @@ def load_schedule() -> pd.DataFrame:
         manual = load_csv("manual_mvp")
         if not manual.empty:
             pom = manual[manual["kind"] == "MVP"].drop_duplicates("match_id").set_index("match_id")["player"]
-            df["mvp"] = df["mvp"].fillna(df["match_id"].map(pom))
+            # 'POG 선정 안함' 경기도 매치 MVP(결승 MVP)는 그대로 둔다 — 비우는 건 세트 POG뿐 (load_game_mvp)
+            df["mvp"] =df["mvp"].fillna(df["match_id"].map(pom))
         df["mvp"] = canon(df["mvp"])
     tours = load_tournaments()[["page", "scope", "league_short", "year", "split", "stage", "name"]]
     return df.merge(tours.rename(columns={"name": "tournament"}), on="page", how="left")
@@ -149,9 +150,15 @@ def load_game_mvp() -> pd.DataFrame:
     # 직접 채운 세트 POG (import_manual.py → data/manual_mvp.csv)
     manual = load_csv("manual_mvp")
     if not manual.empty:
+        # 'POG 선정 안함'으로 직접 확인한 경기: Leaguepedia·Liquipedia의 POG도 모두 뺀다
+        none = set(manual.loc[manual["kind"] == "NONE", "match_id"])
+        lp = lp[~lp["match_id"].isin(none)] if not lp.empty else lp
+        extra = extra[~extra["match_id"].isin(none)] if not extra.empty else extra
         manual = (manual[manual["kind"] == "POG"].rename(columns={"player": "pog"})
                   .assign(source="manual")[["match_id", "game_in_match", "game_id", "pog", "source"]])
-        manual = manual[~manual["match_id"].isin(set(lp.get("match_id", [])))]
+        # 직접 입력한 경기는 그 경기 전체를 입력값으로 쓴다 (Leaguepedia에 세트 POG가 일부만 있던 국제전 등)
+        if not lp.empty:
+            lp = lp[~lp["match_id"].isin(set(manual["match_id"]))]
         if not extra.empty:
             extra = extra[~extra["match_id"].isin(set(manual["match_id"]))]
     frames = [d for d in (lp, extra, manual) if not d.empty]
